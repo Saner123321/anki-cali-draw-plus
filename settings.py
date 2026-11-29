@@ -143,10 +143,13 @@ class SettingsDialog(QDialog):
         self.opacity.setToolTip(tr("0 % = fully transparent background, 100 % = solid. Default: 40 %"))
         self.solid = QCheckBox(tr("Solid blackboard (100 % opacity, no see-through)"))
         self.solid.toggled.connect(lambda on: self.opacity.setEnabled(not on))
+        self.paper = _combo([("Plain", "plain"), ("Ruled", "ruled")])
+        self.paper.setToolTip(tr("Ruling appears on the blackboard only. Copied and saved drawings follow the export settings."))
         self.auto_open = QCheckBox(tr("Open the blackboard automatically when a review starts"))
         self.auto_hide = QCheckBox(tr("Hide it when I leave the reviewer"))
         form.addRow(tr("Opens:"), self.placement)
         form.addRow(tr("Width:"), self.width_px)
+        form.addRow(tr("Background pattern:"), self.paper)
         form.addRow(self.solid)
         form.addRow(tr("Opacity:"), self.opacity)
         form.addRow(self.auto_open)
@@ -263,6 +266,7 @@ class SettingsDialog(QDialog):
         self.k_board.setKeySequence(QKeySequence(cfg.get("shortcut", "Ctrl+Alt+Shift+E")))
         self.k_annot.setKeySequence(QKeySequence(cfg.get("annotate_shortcut", "Ctrl+Alt+Shift+D")))
         _select(self.placement, cfg.get("placement", "beside"))
+        _select(self.paper, cfg.get("board_paper", "plain"))
         self.width_px.setValue(int(cfg.get("width", 620)))
         self.opacity.setValue(int(round(float(cfg.get("board_opacity", 0.4)) * 100)))
         solid = bool(cfg.get("solid_background", False))
@@ -328,6 +332,7 @@ class SettingsDialog(QDialog):
             cursor_shape=self.cursor_shape.currentData(),
             cursor_size=self.cursor_size.value(),
             placement=self.placement.currentData(),
+            board_paper=self.paper.currentData(),
             width=self.width_px.value(),
             board_opacity=round(self.opacity.value() / 100, 2),
             solid_background=self.solid.isChecked(),

@@ -1,5 +1,19 @@
 # 更新日志 · Changelog
 
+## v0.1.7
+
+### 简体中文
+
+- 画板设置新增纯色和横线背景。横线随画布平移和缩放，保存和复制的图片仍使用原有的导出背景设置。
+- 在 Windows 上把画板标题栏拖到屏幕左侧或右侧，松开后画板会占据半屏。拖离边缘可恢复原来的大小。
+- 调整窗口大小的光标只在鼠标经过画板边框时显示，笔尖在画布里书写时继续使用所选的光标设置。
+
+### English
+
+- Choose plain or ruled paper in Blackboard settings. The ruling pans and zooms with the canvas. Copied and saved drawings use the existing export background setting.
+- On Windows, drag the blackboard by its title bar to the left or right screen edge and release to fill half the screen. Drag it away to restore its previous size.
+- Keep window resize cursors on the mouse-sensitive frame so the canvas can use your selected pen cursor while writing.
+
 ## v0.1.6
 
 ### 简体中文

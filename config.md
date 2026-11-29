@@ -11,6 +11,7 @@ Advanced keys (for hand-editing `config.json`):
 - `persistence` – `clear_on_next`, `per_card` or `keep`.
 - `placement` – `beside`, `overlay` or `remember`.
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.
+- `board_paper` – `plain` or `ruled`. Saved and copied drawings use the export background setting.
 - `solid_background` – `true` = always solid (100 %), ignoring `board_opacity`.
 - `pressure_enabled`, `pressure_strength` – stylus pressure sensitivity (0-100).
 - `touch_mode` – `pan` enables finger pan and pinch on the blackboard. `ink` allows drawing with a finger. In annotation mode, `pan` scrolls the current card.

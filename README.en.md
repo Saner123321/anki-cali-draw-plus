@@ -23,6 +23,8 @@ Thanks to the original author for developing and sharing the add-on. [Original a
 
 The blackboard title bar has controls for settings, minimize, maximize or restore, and close. Use the same toolbar button to restore a minimized blackboard and keep drawing. Settings opens above the blackboard. By default, the blackboard opens beside the Add or Edit window that launched it. When space is limited, it overlaps one side.
 
+On Windows, drag the blackboard by its title bar to the left or right screen edge and release to fill half the screen. Drag it away to restore its previous size. Under **Settings → Blackboard → Background pattern**, choose **Plain** or **Ruled**. The ruling pans and zooms with the canvas. Saved and copied drawings use the export background setting.
+
 Under **Settings → General → Interface language**, choose **Follow Anki**, **English**, or **简体中文**. By default, Plus uses Simplified Chinese when Anki is set to Chinese and English otherwise. Saving applies the language to open blackboards and preserves their drawings.
 
 ### Copy and paste strokes

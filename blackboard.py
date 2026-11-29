@@ -17,15 +17,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from aqt import mw
+from aqt import mw, qt
 from aqt.operations import CollectionOp
 from aqt.qt import (
     QHBoxLayout,
     QColor,
     QEvent,
+    QGridLayout,
     QInputDialog,
     QLabel,
     QToolButton,
@@ -33,10 +35,11 @@ from aqt.qt import (
     QKeySequence,
     QPoint,
     QRect,
+    QRubberBand,
     QShortcut,
+    QSize,
     QTimer,
     Qt,
-    QVBoxLayout,
     QWidget,
 )
 from aqt.theme import theme_manager
@@ -47,9 +50,19 @@ from .drawing_clipboard import copy_drawing, paste_strokes
 from .drawing_media import MAX_SVG_BYTES, DrawingRef, drawing_refs, load_scene, media_name
 from .i18n import tr, web_strings
 
+if sys.platform == "win32":
+    from ctypes import WinDLL, c_ssize_t
+
+    _mouse_message_info = WinDLL("user32").GetMessageExtraInfo
+    _mouse_message_info.argtypes = ()
+    _mouse_message_info.restype = c_ssize_t
+else:
+    _mouse_message_info = None
+
 ADDON = mw.addonManager.addonFromModule(__name__)
 GEOM_KEY = "caliDrawPlusBoard"
 EDGE = 5  # px of frame around the web view that acts as the resize border
+SNAP_EDGE = 12  # distance from the monitor edge in logical pixels
 
 PALETTE = {
     "light": {"bar": "#f4f4f8", "fg": "#1e1e1e", "bd": "#e1e1ea"},
@@ -188,6 +201,24 @@ def _event_pos(ev):
     return ev.position().toPoint() if hasattr(ev, "position") else ev.pos()
 
 
+def _global_pos(ev) -> QPoint:
+    return ev.globalPosition().toPoint() if hasattr(ev, "globalPosition") else ev.globalPos()
+
+
+def _snap_area(point: QPoint) -> QRect:
+    screen = QGuiApplication.screenAt(point)
+    if screen is None:
+        return QRect()
+    monitor = screen.geometry()
+    work = screen.availableGeometry()
+    half = work.width() // 2
+    if point.x() <= monitor.left() + SNAP_EDGE:
+        return QRect(work.x(), work.y(), half, work.height())
+    if point.x() >= monitor.right() - SNAP_EDGE:
+        return QRect(work.x() + half, work.y(), work.width() - half, work.height())
+    return QRect()
+
+
 @dataclass
 class EditorTarget:
     editor: Any
@@ -209,6 +240,11 @@ class DragBar(QWidget):
     def __init__(self, board, on_settings) -> None:
         super().__init__()
         self.board = board
+        self._press: tuple[QPoint, QPoint] | None = None
+        self._drag_offset: QPoint | None = None
+        self._snapped = QRect()
+        self._unsnapped_size = QSize()
+        self._preview: QRubberBand | None = None
         self.setObjectName("ankidrawBar")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setFixedHeight(34)
@@ -254,14 +290,137 @@ class DragBar(QWidget):
         )
 
     def mousePressEvent(self, ev) -> None:  # noqa: N802
-        if ev.button() == Qt.MouseButton.LeftButton and not self.board.isMaximized():
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return
+        if sys.platform == "win32":
+            self._press = _global_pos(ev), self.mapTo(self.board, _event_pos(ev))
+            ev.accept()
+        elif not self.board.isMaximized():
             handle = self.window().windowHandle()
             if handle:
-                handle.startSystemMove()  # native drag, works on Win/macOS/Linux
+                handle.startSystemMove()
+
+    def is_snapped(self) -> bool:
+        return not self._snapped.isEmpty() and self.board.frameGeometry() == self._snapped
+
+    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
+        if self._press is None:
+            return
+        if not ev.buttons() & Qt.MouseButton.LeftButton:
+            self._end_drag()
+            return
+        point = _global_pos(ev)
+        if self._drag_offset is None:
+            origin, offset = self._press
+            if (point - origin).manhattanLength() < QGuiApplication.styleHints().startDragDistance():
+                return
+            fraction = offset.x() / max(1, self.board.width())
+            if self.board.isMaximized():
+                self.board.showNormal()
+                offset.setX(round(fraction * self.board.width()))
+            if self.is_snapped():
+                self.board.resize(self._unsnapped_size)
+                offset.setX(round(fraction * self.board.width()))
+            self._snapped = QRect()
+            self._drag_offset = offset
+
+        screen = QGuiApplication.screenAt(point)
+        top_left = point - self._drag_offset
+        if screen is not None:
+            top_left.setY(max(top_left.y(), screen.availableGeometry().top()))
+        self.board.move(top_left)
+        area = _snap_area(point)
+        if area.isEmpty():
+            if self._preview is not None:
+                self._preview.hide()
+        else:
+            self._show_preview(area)
+
+    def _show_preview(self, area: QRect) -> None:
+        if self._preview is None:
+            self._preview = QRubberBand(QRubberBand.Shape.Rectangle, self.board)
+            self._preview.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
+                                         | Qt.WindowType.WindowTransparentForInput
+                                         | Qt.WindowType.WindowDoesNotAcceptFocus)
+            self._preview.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        if self._preview.geometry() != area:
+            self._preview.setGeometry(area)
+        self._preview.show()
+
+    def _end_drag(self) -> None:
+        self._press = self._drag_offset = None
+        if self._preview is not None:
+            self._preview.hide()
+
+    def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return
+        area = _snap_area(_global_pos(ev)) if self._drag_offset is not None else QRect()
+        self._end_drag()
+        if not area.isEmpty():
+            self._unsnapped_size = self.board.size()
+            self._snapped = area
+            self.board.setGeometry(area)
 
     def mouseDoubleClickEvent(self, ev) -> None:  # noqa: N802
         if ev.button() == Qt.MouseButton.LeftButton:
+            self._end_drag()
             self.board.toggle_maximized()
+
+    def hideEvent(self, ev) -> None:  # noqa: N802
+        self._end_drag()
+        super().hideEvent(ev)
+
+
+class ResizeStrip(QWidget):
+    """Keep the resize cursor on the outer frame and out of the drawing view."""
+
+    def __init__(self, board, *, horizontal: bool) -> None:
+        super().__init__(board)
+        self.board = board
+        self.setMouseTracking(True)
+        self.setTabletTracking(True)
+        if horizontal:
+            self.setFixedHeight(EDGE)
+        else:
+            self.setFixedWidth(EDGE)
+
+    def _edges(self, ev) -> Qt.Edge | None:
+        if hasattr(ev, "pointingDevice"):
+            if ev.pointingDevice().pointerType() != qt.QPointingDevice.PointerType.Generic:
+                return None
+        elif ev.source() != Qt.MouseEventSource.MouseEventNotSynthesized:
+            return None
+        # Windows also promotes some pen and touch input to legacy mouse messages.
+        if _mouse_message_info and (_mouse_message_info() & 0xFFFFFF00) == 0xFF515700:
+            return None
+        return self.board._edges_at(self.mapTo(self.board, _event_pos(ev)))
+
+    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
+        edges = self._edges(ev)
+        if not edges:
+            self.unsetCursor()
+            return
+        horizontal = edges & (Qt.Edge.LeftEdge | Qt.Edge.RightEdge)
+        vertical = edges & (Qt.Edge.TopEdge | Qt.Edge.BottomEdge)
+        if horizontal and vertical:
+            forward = edges in (Qt.Edge.LeftEdge | Qt.Edge.TopEdge, Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor if forward else Qt.CursorShape.SizeBDiagCursor)
+        else:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if horizontal else Qt.CursorShape.SizeVerCursor)
+
+    def mousePressEvent(self, ev) -> None:  # noqa: N802
+        edges = self._edges(ev)
+        if edges and ev.button() == Qt.MouseButton.LeftButton:
+            self.board.windowHandle().startSystemResize(edges)
+
+    def tabletEvent(self, ev) -> None:  # noqa: N802
+        self.unsetCursor()
+        ev.accept()
+
+    def leaveEvent(self, ev) -> None:  # noqa: N802
+        self.unsetCursor()
+        super().leaveEvent(ev)
 
 
 class BlackboardWindow(QWidget):
@@ -299,13 +458,18 @@ class BlackboardWindow(QWidget):
         self.web.set_bridge_command(self._on_bridge_cmd, self)
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setMouseTracking(True)  # for resize cursors on the frame
         self.bar = DragBar(self, on_settings)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(EDGE, EDGE, EDGE, EDGE)
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(self.bar)
-        layout.addWidget(self.web)
+        layout.addWidget(ResizeStrip(self, horizontal=True), 0, 0, 1, 3)
+        layout.addWidget(ResizeStrip(self, horizontal=False), 1, 0, 2, 1)
+        layout.addWidget(self.bar, 1, 1)
+        layout.addWidget(self.web, 2, 1)
+        layout.addWidget(ResizeStrip(self, horizontal=False), 1, 2, 2, 1)
+        layout.addWidget(ResizeStrip(self, horizontal=True), 3, 0, 1, 3)
+        layout.setRowStretch(2, 1)
+        layout.setColumnStretch(1, 1)
 
         # Window-local copy of the toggle shortcut (main-window shortcuts do not
         # fire while this separate window has focus).
@@ -330,6 +494,7 @@ class BlackboardWindow(QWidget):
     def _js_settings(self) -> dict:
         return {
             "opacity": self._opacity(),
+            "paper": get_config().get("board_paper", "plain"),
             "pressure": pressure_value(),
             "strings": web_strings(),
             **input_settings(),
@@ -477,42 +642,19 @@ class BlackboardWindow(QWidget):
     # ------------------------------------------------------------------
     # Frameless-window resizing (the EDGE-px frame around the web view)
     # ------------------------------------------------------------------
-    def _edges_at(self, pos) -> list:
+    def _edges_at(self, pos: QPoint) -> Qt.Edge | None:
         if self.isMaximized():
-            return []
-        edges = []
+            return None
+        horizontal = vertical = None
         if pos.x() < EDGE:
-            edges.append(Qt.Edge.LeftEdge)
-        elif pos.x() > self.width() - EDGE:
-            edges.append(Qt.Edge.RightEdge)
+            horizontal = Qt.Edge.LeftEdge
+        elif pos.x() >= self.width() - EDGE:
+            horizontal = Qt.Edge.RightEdge
         if pos.y() < EDGE:
-            edges.append(Qt.Edge.TopEdge)
-        elif pos.y() > self.height() - EDGE:
-            edges.append(Qt.Edge.BottomEdge)
-        return edges
-
-    def mouseMoveEvent(self, ev) -> None:  # noqa: N802
-        e = self._edges_at(_event_pos(ev))
-        if len(e) == 2:
-            diag = (Qt.Edge.LeftEdge in e and Qt.Edge.TopEdge in e) or (
-                Qt.Edge.RightEdge in e and Qt.Edge.BottomEdge in e
-            )
-            cur = Qt.CursorShape.SizeFDiagCursor if diag else Qt.CursorShape.SizeBDiagCursor
-        elif e:
-            horiz = e[0] in (Qt.Edge.LeftEdge, Qt.Edge.RightEdge)
-            cur = Qt.CursorShape.SizeHorCursor if horiz else Qt.CursorShape.SizeVerCursor
-        else:
-            cur = Qt.CursorShape.ArrowCursor
-        self.setCursor(cur)
-
-    def mousePressEvent(self, ev) -> None:  # noqa: N802
-        edges = self._edges_at(_event_pos(ev))
-        handle = self.windowHandle()
-        if edges and handle and ev.button() == Qt.MouseButton.LeftButton:
-            combined = edges[0]
-            for extra in edges[1:]:
-                combined |= extra
-            handle.startSystemResize(combined)
+            vertical = Qt.Edge.TopEdge
+        elif pos.y() >= self.height() - EDGE:
+            vertical = Qt.Edge.BottomEdge
+        return horizontal | vertical if horizontal and vertical else horizontal or vertical
 
     # ------------------------------------------------------------------
     # Show / hide / placement
@@ -523,7 +665,7 @@ class BlackboardWindow(QWidget):
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         anchor_moved = (self._placement_settings[0] != "remember"
                         and self._placement_anchor != self._owner().frameGeometry())
-        if not self.isMaximized() and (not self._placed or anchor_moved):
+        if not self.isMaximized() and (not self._placed or (anchor_moved and not self.bar.is_snapped())):
             self._place()
             self._placed = True
         if self._target is None and self._current_cid is None and mw.reviewer.card:

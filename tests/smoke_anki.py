@@ -109,6 +109,14 @@ def clipboard_roundtrip(mw, board, editor):
         assert mime.hasFormat(clip.DRAWING_MIME) and mime.hasImage()
         svg = bytes(mime.data(clip.DRAWING_MIME))
         assert json.loads(load_clipboard_svg(svg)[1]) == strokes
+        preview = mime.imageData()
+        js(board.web, "ankiBridge.configure({paper: 'ruled'})")
+        assert "linear-gradient" in js(board.web, "getComputedStyle(document.body, '::before').backgroundImage")
+        board_key(board, "c")
+        ruled = until(lambda: current if (current := clipboard.mimeData()) is not mime else None, "copy with ruling visible")
+        assert bytes(ruled.data(clip.DRAWING_MIME)) == svg and ruled.imageData() == preview
+        clipboard.setMimeData(mime)
+        js(board.web, "ankiBridge.configure({paper: 'plain'})")
 
         def scene():
             return json.loads(js(board.web, "ankiBridge.dump()") or "[]")
@@ -251,7 +259,7 @@ def editor_window_controls(board, editor):
     assert board.size().width() >= normal_size.width()
     original = js(board.web, "ankiBridge.dump()")
 
-    def change_language(value, tab):
+    def change_language(value, tab, paper=None):
         result = []
 
         def inspect_and_save():
@@ -270,6 +278,8 @@ def editor_window_controls(board, editor):
                     assert hwnd == canvas_hwnd, "native settings window is behind the canvas"
                 assert dialog.findChild(QTabWidget).tabText(0) == tab
                 dialog.language.setCurrentIndex(dialog.language.findData(value))
+                if paper is not None:
+                    dialog.paper.setCurrentIndex(dialog.paper.findData(paper))
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
                 result.append(True)
             except Exception:
@@ -282,12 +292,18 @@ def editor_window_controls(board, editor):
         assert result == [True], result
         assert board.isMaximized(), "settings save should leave the canvas maximized"
 
-    change_language("zh_CN", "General")
+    change_language("zh_CN", "General", paper="ruled")
     assert board.bar.maximize_button.toolTip() == "还原"
     assert js(board.web, "document.querySelector('[data-cali-tip=Pen]').getAttribute('data-tip')") == "画笔"
+    until(lambda: js(board.web, "document.body.classList.contains('ruled')"), "ruling applied from Settings")
+    assert aqt.mw.addonManager.getConfig("anki_cali_draw_plus")["board_paper"] == "ruled"
+    offset = js(board.web, "document.body.style.getPropertyValue('--paper-y')")
+    assert js(board.web, "ankiBridge.nudge(7);document.body.style.getPropertyValue('--paper-y')") != offset
+    js(board.web, "ankiBridge.nudge(-7)")
     change_language("en", "常规")
     assert board.bar.maximize_button.toolTip() == "Restore"
-    change_language("auto", "General")
+    change_language("auto", "General", paper="plain")
+    until(lambda: js(board.web, "!document.body.classList.contains('ruled')"), "plain paper restored")
     actual = lang.current_lang
     try:
         lang.current_lang = "zh-CN"
@@ -307,6 +323,71 @@ def editor_window_controls(board, editor):
     until(lambda: not board.isMaximized(), "canvas restored to normal size")
     assert board.size() == normal_size
     assert js(board.web, "ankiBridge.dump()") == original
+    frame_cursor_and_snap(board)
+
+
+def frame_cursor_and_snap(board):
+    from unittest.mock import patch
+
+    from aqt.qt import (QApplication, QEvent, QInputDevice, QMouseEvent, QPoint, QPointF,
+                        QPointingDevice, QRect, Qt)
+    from anki_cali_draw_plus import blackboard
+
+    def mouse(widget, kind, point, *, buttons=Qt.MouseButton.LeftButton, device=None):
+        button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+        event = QMouseEvent(kind, QPointF(widget.mapFromGlobal(point)), QPointF(point),
+                            button, buttons, Qt.KeyboardModifier.NoModifier,
+                            device or QPointingDevice.primaryPointingDevice())
+        QApplication.sendEvent(widget, event)
+
+    strip = next(item for item in board.findChildren(blackboard.ResizeStrip) if item.y() == 0)
+    corner = strip.mapToGlobal(QPoint(1, 1))
+    mouse(strip, QEvent.Type.MouseMove, corner, buttons=Qt.MouseButton.NoButton)
+    assert strip.cursor().shape() == Qt.CursorShape.SizeFDiagCursor
+    assert board.cursor().shape() == Qt.CursorShape.ArrowCursor
+    assert board.web.cursor().shape() != Qt.CursorShape.SizeFDiagCursor
+    pen = QPointingDevice("Synthetic pen", 253, QInputDevice.DeviceType.Stylus,
+                          QPointingDevice.PointerType.Pen, QInputDevice.Capability.Pressure, 1, 1)
+    mouse(strip, QEvent.Type.MouseMove, corner, buttons=Qt.MouseButton.NoButton, device=pen)
+    assert strip.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    if sys.platform != "win32":
+        return
+    with patch.object(blackboard, "_mouse_message_info", return_value=0xFF515782):
+        mouse(strip, QEvent.Type.MouseMove, corner, buttons=Qt.MouseButton.NoButton)
+        assert strip.cursor().shape() == Qt.CursorShape.ArrowCursor
+    normal = board.geometry()
+    scene = js(board.web, "ankiBridge.dump()")
+    work = board.screen().availableGeometry()
+    monitor = board.screen().geometry()
+    half = work.width() // 2
+    zones = (
+        (QPoint(monitor.left(), work.center().y()), QRect(work.x(), work.y(), half, work.height())),
+        (QPoint(monitor.right(), work.center().y()), QRect(work.x() + half, work.y(), work.width() - half, work.height())),
+        (work.center(), None),
+    )
+    bar = board.bar
+    try:
+        board.resize(500, normal.height())
+        until(lambda: js(board.web, """
+          innerWidth <= 500 && document.getElementById('zoombar').getBoundingClientRect().bottom
+            < document.getElementById('acts').getBoundingClientRect().top
+        """), "zoom and drawing actions are accessible in a narrow window")
+        board.setGeometry(normal)
+        for point, expected in zones:
+            mouse(bar, QEvent.Type.MouseButtonPress, bar.mapToGlobal(QPoint(140, 12)))
+            mouse(bar, QEvent.Type.MouseMove, point)
+            if expected is not None:
+                assert bar._preview.isVisible() and bar._preview.geometry() == expected
+            mouse(bar, QEvent.Type.MouseButtonRelease, point, buttons=Qt.MouseButton.NoButton)
+            assert not bar._preview.isVisible()
+            if expected is not None:
+                assert board.frameGeometry() == expected and bar.is_snapped()
+            else:
+                assert board.size() == normal.size() and not bar.is_snapped()
+        assert js(board.web, "ankiBridge.dump()") == scene
+    finally:
+        board.setGeometry(normal)
 
 
 def add_mode(mw, addon):
@@ -365,7 +446,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.5"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.6"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

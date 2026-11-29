@@ -18,6 +18,8 @@ _NATIVE = {
     "Click a shortcut box and press the keys you want. Ctrl is Cmd on macOS.": "点选快捷键输入框后，按下所需组合键。macOS 上的 Ctrl 对应 Cmd。",
     "Beside the Anki window": "Anki 窗口旁", "Over the card (overlay)": "覆盖卡片", "Where I left it last time": "记住上次的位置",
     "Opens:": "打开位置：", "Width:": "宽度：", "Opacity:": "不透明度：",
+    "Background pattern:": "背景样式：", "Plain": "纯色", "Ruled": "横线",
+    "Ruling appears on the blackboard only. Copied and saved drawings follow the export settings.": "横线只显示在画板上。复制和保存的图片按导出设置生成。",
     "0 % = fully transparent background, 100 % = solid. Default: 40 %": "0% 为完全透明，100% 为不透明。默认 40%。",
     "Solid blackboard (100 % opacity, no see-through)": "使用不透明背景（100%）",
     "Open the blackboard automatically when a review starts": "开始复习时自动打开画板",

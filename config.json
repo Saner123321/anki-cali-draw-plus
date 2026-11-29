@@ -5,6 +5,7 @@
   "placement": "beside",
   "width": 620,
   "board_opacity": 0.4,
+  "board_paper": "plain",
   "solid_background": false,
   "pressure_enabled": true,
   "pressure_strength": 70,

@@ -19,6 +19,9 @@ _NATIVE = {
     "Beside the Anki window": "Anki 窗口旁", "Over the card (overlay)": "覆盖卡片", "Where I left it last time": "记住上次的位置",
     "Opens:": "打开位置：", "Width:": "宽度：", "Opacity:": "不透明度：",
     "Background pattern:": "背景样式：", "Plain": "纯色", "Ruled": "横线",
+    "Use hardware acceleration for the blackboard": "启用画板硬件加速",
+    "Reuse the drawn ink during panning and zooming. Anki uses the GPU when available. Turn this off to return to standard canvas rendering.":
+        "平移和缩放时复用已绘制的笔迹，系统支持时使用 GPU。关闭可恢复普通画布绘制。",
     "Ruling appears on the blackboard only. Copied and saved drawings follow the export settings.": "横线只显示在画板上。复制和保存的图片按导出设置生成。",
     "0 % = fully transparent background, 100 % = solid. Default: 40 %": "0% 为完全透明，100% 为不透明。默认 40%。",
     "Solid blackboard (100 % opacity, no see-through)": "使用不透明背景（100%）",

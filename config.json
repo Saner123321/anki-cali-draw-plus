@@ -6,6 +6,7 @@
   "width": 620,
   "board_opacity": 0.4,
   "board_paper": "plain",
+  "hardware_acceleration": true,
   "solid_background": false,
   "pressure_enabled": true,
   "pressure_strength": 70,

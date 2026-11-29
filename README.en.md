@@ -25,6 +25,8 @@ The blackboard title bar has controls for settings, minimize, maximize or restor
 
 On Windows, drag the blackboard by its title bar to the left or right screen edge and release to fill half the screen. Drag it away to restore its previous size. Under **Settings → Blackboard → Background pattern**, choose **Plain** or **Ruled**. The ruling pans and zooms with the canvas. Saved and copied drawings use the export background setting.
 
+**Use hardware acceleration for the blackboard** is enabled by default under **Settings → Blackboard**. Panning and zooming reuse the drawn ink layer. Anki composites it on the GPU when available. Uncheck the option to restore standard canvas rendering.
+
 Under **Settings → General → Interface language**, choose **Follow Anki**, **English**, or **简体中文**. By default, Plus uses Simplified Chinese when Anki is set to Chinese and English otherwise. Saving applies the language to open blackboards and preserves their drawings.
 
 ### Copy and paste strokes

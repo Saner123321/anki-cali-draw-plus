@@ -10,6 +10,7 @@ body.ruled::before{background-image:linear-gradient(#7895c5 1px,transparent 1px)
 body.dark{--bg:#121212}
 body.dark.ruled::before{background-image:linear-gradient(#667eaa 1px,transparent 1px)}
 #base,#top{position:absolute;left:0;top:0;width:100%;height:100%}
+#base{transform-origin:0 0;pointer-events:none}
 #tools,#props,#acts,#zoombar{position:fixed;z-index:5}
 #tools{top:10px;left:50%;transform:translateX(-50%);flex-wrap:wrap;justify-content:center;max-width:94vw}
 #props{left:10px;top:50%;transform:translateY(-50%);flex-direction:column;padding:6px 4px;gap:4px}
@@ -124,7 +125,15 @@ function updatePaper(){
   if(style.getPropertyValue("--paper-step")!==spacing)style.setProperty("--paper-step",spacing);
   if(style.getPropertyValue("--paper-y")!==position)style.setProperty("--paper-y",position);
 }
-function updateZoomUI(z){$("zlabel").textContent=(+z.toFixed(z<10?2:1))+"\u00d7";$("zslider").value=Math.log(z);updatePaper()}
+let shownZoom;
+function updateZoomUI(z){
+  if(z!==shownZoom){
+    shownZoom=z;
+    $("zlabel").textContent=(+z.toFixed(z<10?2:1))+"\u00d7";
+    $("zslider").value=Math.log(z);
+  }
+  updatePaper();
+}
 
 /* ---------- zen mode: hide every tool ---------- */
 const ghost=C.el("button","ad-ghost",svg(P.eye));L.tip(ghost,"Show the tools again");ghost.onclick=()=>toggleZen();document.body.appendChild(ghost);
@@ -186,6 +195,7 @@ window.ankiBridge={
   configure(o){                                         // settings changed: apply live
     const zen=S.zen;Object.assign(S,o);
     D.configureInput();
+    if("hardwareAcceleration" in o)D.setAcceleration(S.hardwareAcceleration!==false);
     if("opacity" in o)bgop(S.opacity);
     if("paper" in o){document.body.classList.toggle("ruled",S.paper==="ruled");updatePaper()}
     if("penWidth" in o)widthControl.restore(S.penWidth);

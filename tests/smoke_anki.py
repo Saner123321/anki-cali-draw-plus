@@ -242,12 +242,16 @@ def review_tools(mw, addon, note):
         js(board.web, whole("Copy"))
         mime = until(clipboard.mimeData, "review blackboard clipboard image")
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
+    board.web.eval((ROOT / "tests/gpu_navigation.js").read_text())
+    navigation = until(lambda: js(board.web, "window.gpuNavigationCheck || null"), "cached canvas navigation")
+    assert "error" not in navigation, navigation
+    print("Canvas navigation", json.dumps(navigation))
     addon.toggle_board()
 
 
 def editor_window_controls(board, editor):
     from anki import lang
-    from aqt.qt import QApplication, QDialogButtonBox, QTabWidget, Qt
+    from aqt.qt import QApplication, QDialogButtonBox, QTabWidget, Qt, QWebEngineSettings
     from anki_cali_draw_plus.i18n import interface_language
     from anki_cali_draw_plus.settings import SettingsDialog
 
@@ -259,7 +263,7 @@ def editor_window_controls(board, editor):
     assert board.size().width() >= normal_size.width()
     original = js(board.web, "ankiBridge.dump()")
 
-    def change_language(value, tab, paper=None):
+    def change_language(value, tab, paper=None, acceleration=None):
         result = []
 
         def inspect_and_save():
@@ -280,6 +284,8 @@ def editor_window_controls(board, editor):
                 dialog.language.setCurrentIndex(dialog.language.findData(value))
                 if paper is not None:
                     dialog.paper.setCurrentIndex(dialog.paper.findData(paper))
+                if acceleration is not None:
+                    dialog.acceleration.setChecked(acceleration)
                 dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Save).click()
                 result.append(True)
             except Exception:
@@ -292,15 +298,21 @@ def editor_window_controls(board, editor):
         assert result == [True], result
         assert board.isMaximized(), "settings save should leave the canvas maximized"
 
-    change_language("zh_CN", "General", paper="ruled")
+    canvas_acceleration = QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled
+    assert board.web.settings().testAttribute(canvas_acceleration)
+    change_language("zh_CN", "General", paper="ruled", acceleration=False)
     assert board.bar.maximize_button.toolTip() == "还原"
     assert js(board.web, "document.querySelector('[data-cali-tip=Pen]').getAttribute('data-tip')") == "画笔"
     until(lambda: js(board.web, "document.body.classList.contains('ruled')"), "ruling applied from Settings")
     assert aqt.mw.addonManager.getConfig("anki_cali_draw_plus")["board_paper"] == "ruled"
+    assert not board.web.settings().testAttribute(canvas_acceleration)
+    until(lambda: js(board.web, "document.getElementById('base').style.transform === ''"), "hardware acceleration turned off")
     offset = js(board.web, "document.body.style.getPropertyValue('--paper-y')")
     assert js(board.web, "ankiBridge.nudge(7);document.body.style.getPropertyValue('--paper-y')") != offset
     js(board.web, "ankiBridge.nudge(-7)")
-    change_language("en", "常规")
+    change_language("en", "常规", acceleration=True)
+    assert board.web.settings().testAttribute(canvas_acceleration)
+    until(lambda: js(board.web, "document.getElementById('base').style.willChange === 'transform'"), "hardware acceleration turned on")
     assert board.bar.maximize_button.toolTip() == "Restore"
     change_language("auto", "General", paper="plain")
     until(lambda: js(board.web, "!document.body.classList.contains('ruled')"), "plain paper restored")
@@ -484,7 +496,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.8"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.9"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

@@ -40,6 +40,7 @@ from aqt.qt import (
     QSize,
     QTimer,
     Qt,
+    QWebEngineSettings,
     QWidget,
 )
 from aqt.theme import theme_manager
@@ -508,6 +509,7 @@ class BlackboardWindow(QWidget):
     def _js_settings(self) -> dict:
         return {
             "opacity": self._opacity(),
+            "hardwareAcceleration": bool(get_config().get("hardware_acceleration", True)),
             "paper": get_config().get("board_paper", "plain"),
             "pressure": pressure_value(),
             "strings": web_strings(),
@@ -538,6 +540,10 @@ class BlackboardWindow(QWidget):
 
     def apply_config(self) -> None:
         cfg = get_config()
+        self.web.settings().setAttribute(
+            QWebEngineSettings.WebAttribute.Accelerated2dCanvasEnabled,
+            bool(cfg.get("hardware_acceleration", True)),
+        )
         self._shortcut.setKey(QKeySequence(cfg.get("shortcut", "Ctrl+Alt+Shift+E")))
         self._zen_shortcut.setKey(QKeySequence(cfg.get("zen_shortcut", "Alt+Shift+Z")))
         self.setWindowOpacity(1.0)  # QtWebEngine ignores window opacity; fade the page instead

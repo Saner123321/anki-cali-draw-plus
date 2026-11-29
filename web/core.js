@@ -230,7 +230,9 @@ function engine(o){
   const ZMIN=.25,ZMAX=100,ER=10;
   let els=[],undo=[],redo=[],drag=null,sel=new Set(),selBox=null,nextId=1;
   let tool="pen",color="auto",width=S.penWidth||3,dpr=1,space=false,showSel=true;
-  let owner=null, lastPen=-Infinity, touchFrame=0, touchStarted=false;
+  let owner=null, lastPen=-Infinity, viewFrame=0, touchStarted=false;
+  let accelerated=!docMode&&S.hardwareAcceleration!==false, rasterView=null, sharpenTimer=0;
+  const strokeBounds=new WeakMap();
   let cursor=penCursor(S.cursorShape,S.cursorSize);
   const touches=new Map();
   const newId=()=>nextId++;
@@ -240,7 +242,7 @@ function engine(o){
   const sync=()=>{if(docMode){view.x=-scrollX;view.y=-scrollY;view.z=1}};
 
   /* ---- drawing ---- */
-  function applyView(c){c.setTransform(dpr*view.z,0,0,dpr*view.z,dpr*view.x,dpr*view.y)}
+  function applyView(c,v=view){c.setTransform(dpr*v.z,0,0,dpr*v.z,dpr*v.x,dpr*v.y)}
   function drawEl(ctx,e,dark){
     const col=e.c==="auto"?(e.hl?"#ffd43b":inkOf(dark)):e.c;
     ctx.strokeStyle=ctx.fillStyle=col;ctx.lineWidth=e.w;ctx.lineCap=ctx.lineJoin="round";ctx.globalAlpha=e.hl?.38:1;ctx.beginPath();
@@ -270,12 +272,94 @@ function engine(o){
     }
     ctx.stroke();ctx.globalAlpha=1;
   }
-  function redraw(skip){
-    sync();bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);applyView(bctx);
-    for(const e of els)if(!(skip&&skip.has(e.id)))drawEl(bctx,e,isDark());
-    if(hooks.zoom)hooks.zoom(view.z);renderTop();
+  function sizeBase(){
+    const w=Math.max(1,Math.round(innerWidth*dpr)),h=Math.max(1,Math.round(innerHeight*dpr));
+    // Keep the extra backing pixels bounded on high-DPI displays.
+    const factor=accelerated?Math.max(1,Math.min(1.6,Math.sqrt(12000000/(w*h)),8192/w,8192/h)):1;
+    base.width=Math.round(w*factor);base.height=Math.round(h*factor);
+    base.style.width=accelerated?(base.width/dpr)+"px":"";
+    base.style.height=accelerated?(base.height/dpr)+"px":"";
+    base.style.willChange=accelerated?"transform":"";
+    if(!accelerated)base.style.transform="";
   }
-  function resize(){dpr=devicePixelRatio||1;for(const c of[base,top]){c.width=innerWidth*dpr;c.height=innerHeight*dpr}redraw()}
+  function resize(){
+    dpr=devicePixelRatio||1;
+    sizeBase();
+    top.width=innerWidth*dpr;top.height=innerHeight*dpr;
+    redraw();
+  }
+  function placeBase(x,y,scale){
+    base.style.transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
+  }
+  function intersectsRaster(stroke,left,top,right,bottom){
+    let box=strokeBounds.get(stroke);
+    if(!box){
+      box=bounds([stroke]);
+      strokeBounds.set(stroke,box);
+    }
+    return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
+  }
+  function paintBase(skip){
+    const padX=accelerated?(base.width/dpr-innerWidth)/2:0;
+    const padY=accelerated?(base.height/dpr-innerHeight)/2:0;
+    rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
+    bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);
+    applyView(bctx,rasterView);
+    const left=-rasterView.x/view.z,top=-rasterView.y/view.z;
+    const right=left+base.width/(dpr*view.z),bottom=top+base.height/(dpr*view.z);
+    const dark=isDark();
+    for(const stroke of els){
+      if(skip&&skip.has(stroke.id))continue;
+      if(!accelerated||intersectsRaster(stroke,left,top,right,bottom))drawEl(bctx,stroke,dark);
+    }
+    if(accelerated)placeBase(-padX,-padY,1);
+  }
+  function redraw(skip){
+    if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0}
+    clearTimeout(sharpenTimer);
+    sync();paintBase(skip);
+    if(hooks.zoom)hooks.zoom(view.z);
+    renderTop();
+  }
+  function sharpenSoon(){
+    clearTimeout(sharpenTimer);
+    if(!accelerated||!rasterView||rasterView.z===view.z)return;
+    sharpenTimer=setTimeout(()=>{
+      if(!drag&&!touches.size)redraw();
+    },140);
+  }
+  function renderView(){
+    if(!accelerated||!rasterView){redraw();return}
+    const scale=view.z/rasterView.z;
+    const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
+    if(scale<.65||scale>1.55||x>0||y>0||
+       x+base.width/dpr*scale<innerWidth||y+base.height/dpr*scale<innerHeight){
+      redraw();
+      return;
+    }
+    placeBase(x,y,scale);
+    if(hooks.zoom)hooks.zoom(view.z);
+    if(selBox&&showSel&&tool==="select")renderTop();
+    sharpenSoon();
+  }
+  function queueView(){
+    if(!viewFrame)viewFrame=requestAnimationFrame(()=>{viewFrame=0;renderView()});
+  }
+  function flushView(){
+    if(!viewFrame)return;
+    cancelAnimationFrame(viewFrame);viewFrame=0;
+    renderView();
+  }
+  function navigate(){
+    if(accelerated)queueView();
+    else redraw();
+  }
+  function setAcceleration(enabled){
+    if(docMode||accelerated===enabled)return;
+    accelerated=enabled;
+    sizeBase();
+    redraw();
+  }
 
   /* ---- history ---- */
   const commit=n=>{undo.push(els);redo=[];els=n};
@@ -416,7 +500,7 @@ function engine(o){
       view.z=z;
     }else{view.x+=dx;view.y+=dy}
     point.x=e.clientX;point.y=e.clientY;
-    if(!docMode&&!touchFrame)touchFrame=requestAnimationFrame(()=>{touchFrame=0;redraw()});
+    if(!docMode)queueView();
   }
   configureInput();
   top.addEventListener("pointerdown",e=>{
@@ -435,7 +519,7 @@ function engine(o){
     }
     if(pen){lastPen=performance.now();resetTouches()}
     if(touches.size)return;
-    if(touchFrame){cancelAnimationFrame(touchFrame);touchFrame=0;redraw()}
+    flushView();
     owner={id:e.pointerId,type:e.pointerType};
     capture(e.pointerId);
     const xy=world(e),x=xy[0],y=xy[1];
@@ -474,7 +558,7 @@ function engine(o){
     if(!drag){const xy=world(e);updateCursor(xy[0],xy[1]);return}
     if(e.pointerType==="mouse"&&e.buttons===0){finish();return}   // mouse only: stylus drivers often report buttons=0 while touching
     const d=drag;
-    if(d.k==="pan"){view.x=e.clientX-d.sx;view.y=e.clientY-d.sy;redraw();return}
+    if(d.k==="pan"){view.x=e.clientX-d.sx;view.y=e.clientY-d.sy;navigate();return}
     const xy=world(e),x=xy[0],y=xy[1];
     if(d.k==="erase"){erase(x,y);return}
     if(d.k==="draw"){
@@ -503,10 +587,13 @@ function engine(o){
     if(!drag)return;
     const d=drag;drag=null;
     if(discard){if(d.k==="erase")els=d.snap;redraw();updateSel();updateCursor();return}
-    if(d.k==="erase"){if(els!==d.snap){undo.push(d.snap);redo=[]}}
+    if(d.k==="pan")flushView();
+    else if(d.k==="erase"){if(els!==d.snap){undo.push(d.snap);redo=[]}}
     else if(d.k==="draw"){
       const el=d.el;
-      if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){commit(els.concat([el]));applyView(bctx);drawEl(bctx,el,isDark())}
+      if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){
+        commit(els.concat([el]));applyView(bctx,accelerated?rasterView:view);drawEl(bctx,el,isDark());
+      }
     }else if(d.k==="move"){
       if(Math.hypot(d.dx,d.dy)*view.z>=1)commit(els.map(e=>sel.has(e.id)?shift(e,d.dx,d.dy):e));
       redraw();
@@ -518,20 +605,30 @@ function engine(o){
       for(const e of els)if(samplePts(e).some(q=>q[0]>=x0&&q[0]<=x1&&q[1]>=y0&&q[1]<=y1))s.add(e.id);
       sel=s}
     updateSel();updateCursor();
+    sharpenSoon();
   }
   function endPointer(e){
-    if(touches.delete(e.pointerId)&&!touches.size)touchStarted=false;
+    if(touches.delete(e.pointerId)&&!touches.size){
+      touchStarted=false;
+      flushView();
+      sharpenSoon();
+    }
     if(owner&&e.pointerId===owner.id)finish();
   }
   ["pointerup","pointercancel","lostpointercapture"].forEach(n=>top.addEventListener(n,endPointer));
   top.addEventListener("pointerleave",()=>{if(ring)ring.style.display="none"});
   top.addEventListener("contextmenu",e=>e.preventDefault());
-  addEventListener("blur",()=>{space=false;resetTouches();finish()});
+  addEventListener("blur",()=>{space=false;resetTouches();finish();flushView();sharpenSoon()});
   if(docMode)addEventListener("scroll",()=>redraw(),{passive:true});
   addEventListener("resize",resize);
 
   /* ---- zoom / fit (blackboard) ---- */
-  function zoomAt(cx,cy,nz){nz=clamp(nz,ZMIN,ZMAX);view.x=cx-(cx-view.x)*nz/view.z;view.y=cy-(cy-view.y)*nz/view.z;view.z=nz;redraw()}
+  function zoomAt(cx,cy,nz,queued=false){
+    nz=clamp(nz,ZMIN,ZMAX);
+    view.x=cx-(cx-view.x)*nz/view.z;view.y=cy-(cy-view.y)*nz/view.z;view.z=nz;
+    if(queued)navigate();
+    else renderView();
+  }
   function fit(){
     const list=sel.size?selected():els;
     if(!list.length){view.x=0;view.y=0;view.z=1;redraw();return}
@@ -540,8 +637,8 @@ function engine(o){
   if(!docMode)top.addEventListener("wheel",e=>{
     e.preventDefault();
     if(owner||touches.size)return;
-    if(e.ctrlKey||e.metaKey)zoomAt(e.clientX,e.clientY,view.z*Math.exp(-e.deltaY*(e.deltaMode?.05:.0025)));
-    else{view.x-=e.deltaX;view.y-=e.deltaY;redraw()}
+    if(e.ctrlKey||e.metaKey)zoomAt(e.clientX,e.clientY,view.z*Math.exp(-e.deltaY*(e.deltaMode?.05:.0025)),true);
+    else{view.x-=e.deltaX;view.y-=e.deltaY;navigate()}
   },{passive:false});
 
   /* ---- public API ---- */
@@ -583,8 +680,8 @@ function engine(o){
     list(all){return !all&&sel.size?selected():els},
     dump(){return els.length?JSON.stringify(els):""},
     load(j){resetTouches();finish(true);undo=[];redo=[];sel=new Set();try{els=j?JSON.parse(j):[]}catch(_){els=[]}for(const e of els)e.id=newId();redraw();updateSel()},
-    nudge(dx,dy){view.x+=dx;view.y+=dy;redraw()},
-    updateCursor:updateCursor,configureInput:configureInput,
+    nudge(dx,dy){view.x+=dx;view.y+=dy;renderView()},
+    updateCursor:updateCursor,configureInput:configureInput,setAcceleration:setAcceleration,
     endInput(){resetTouches();finish()}
   };
 }

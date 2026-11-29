@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.1.10
+
+### 简体中文
+
+- 画板平移和缩放时会复用已绘制的笔迹图层，减少大笔记反复重绘。缩放停下后按新倍率补绘细节。
+- **设置 → 画板** 新增默认开启的 **启用画板硬件加速**。系统支持时由 Anki 的 WebEngine 使用 GPU。可随时关闭并恢复普通画布绘制。
+
+### English
+
+- Reuse the blackboard's ink layer while panning and zooming to reduce repeated rasterization on large drawings. Redraw at the final zoom level for sharp ink.
+- **Settings → Blackboard** now has a hardware acceleration toggle, enabled by default. Anki's WebEngine uses the GPU when available. Uncheck the option to restore standard canvas rendering.
+
 ## v0.1.9
 
 ### 简体中文

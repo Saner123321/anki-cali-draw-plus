@@ -533,10 +533,12 @@ class BlackboardWindow(QWidget):
             html = f.read()
         with open(os.path.join(web, "core.js"), encoding="utf-8") as f:
             core = f.read()
+        with open(os.path.join(web, "gpu-tiles.js"), encoding="utf-8") as f:
+            gpu_tiles = f.read()
         with open(os.path.join(web, "scene.js"), encoding="utf-8") as f:
             scene = f.read()
         html = html.replace("/*SETTINGS*/", f"window.ANKI_SETTINGS = {json.dumps(settings)};")
-        return html.replace("/*CORE*/", core).replace("/*SCENE*/", scene)
+        return html.replace("/*CORE*/", core).replace("/*GPU_TILES*/", gpu_tiles).replace("/*SCENE*/", scene)
 
     def apply_config(self) -> None:
         cfg = get_config()

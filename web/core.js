@@ -227,11 +227,13 @@ const RESIZE_CURSOR={nw:"nwse-resize",se:"nwse-resize",ne:"nesw-resize",sw:"nesw
 function engine(o){
   const base=o.base,top=o.top,view=o.view,docMode=!!o.docMode,S=o.S,hooks=o.hooks||{},ring=o.ring;
   const bctx=base.getContext("2d"),tctx=top.getContext("2d");
+  const live=o.live,lctx=live&&live.getContext("2d");
   const ZMIN=.25,ZMAX=100,ER=10;
   let els=[],undo=[],redo=[],drag=null,sel=new Set(),selBox=null,nextId=1;
   let tool="pen",color="auto",width=S.penWidth||3,dpr=1,space=false,showSel=true;
   let owner=null, lastPen=-Infinity, viewFrame=0, touchStarted=false;
   let accelerated=!docMode&&S.hardwareAcceleration!==false, rasterView=null, sharpenTimer=0;
+  let gpu=null,gpuTried=false,gpuExact=true,liveInk=null,inkFrame=0;
   const strokeBounds=new WeakMap();
   let cursor=penCursor(S.cursorShape,S.cursorSize);
   const touches=new Map();
@@ -243,21 +245,31 @@ function engine(o){
 
   /* ---- drawing ---- */
   function applyView(c,v=view){c.setTransform(dpr*v.z,0,0,dpr*v.z,dpr*v.x,dpr*v.y)}
-  function drawEl(ctx,e,dark){
+  function inkStyle(ctx,e,dark){
     const col=e.c==="auto"?(e.hl?"#ffd43b":inkOf(dark)):e.c;
-    ctx.strokeStyle=ctx.fillStyle=col;ctx.lineWidth=e.w;ctx.lineCap=ctx.lineJoin="round";ctx.globalAlpha=e.hl?.38:1;ctx.beginPath();
+    ctx.strokeStyle=ctx.fillStyle=col;ctx.lineWidth=e.w;ctx.lineCap=ctx.lineJoin="round";ctx.globalAlpha=e.hl?.38:1;
+  }
+  function pressureEnd(points,index){
+    const point=points[index],next=points[index+1];
+    return index===0||!next?point:[(point[0]+next[0])/2,(point[1]+next[1])/2];
+  }
+  function drawPressure(ctx,e,from,to){
+    const points=e.p,ps=e.ps===undefined?.6:e.ps;
+    let prev=pressureEnd(points,from-1);
+    for(let i=from;i<=to;i++){
+      const point=points[i],end=pressureEnd(points,i);
+      ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.quadraticCurveTo(point[0],point[1],end[0],end[1]);
+      const pressure=point[2]===undefined?.5:point[2];
+      ctx.lineWidth=Math.max(.15*e.w,e.w*(1+ps*1.6*(pressure-.5)));ctx.stroke();prev=end;
+    }
+  }
+  function drawEl(ctx,e,dark){
+    inkStyle(ctx,e,dark);ctx.beginPath();
     const p=e.p;
     if(e.t==="pen"){
       if(p.length===1){ctx.arc(p[0][0],p[0][1],e.w/2,0,7);ctx.fill();ctx.globalAlpha=1;return}
       const ps=e.ps===undefined?.6:e.ps;
-      if(e.pen&&ps>0){                                  // pressure: width follows the stylus along the stroke
-        let prev=p[0];
-        for(let i=1;i<p.length;i++){
-          const nx=i<p.length-1?[(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2]:p[i];
-          ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.quadraticCurveTo(p[i][0],p[i][1],nx[0],nx[1]);
-          const pr=p[i][2]===undefined?.5:p[i][2];
-          ctx.lineWidth=Math.max(.15*e.w,e.w*(1+ps*1.6*(pr-.5)));ctx.stroke();prev=nx}
-        return}
+      if(e.pen&&ps>0){drawPressure(ctx,e,1,p.length-1);return}
       ctx.moveTo(p[0][0],p[0][1]);
       for(let i=1;i<p.length-1;i++)ctx.quadraticCurveTo(p[i][0],p[i][1],(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2);
       ctx.lineTo(p[p.length-1][0],p[p.length-1][1]);
@@ -274,6 +286,14 @@ function engine(o){
   }
   function sizeBase(){
     const w=Math.max(1,Math.round(innerWidth*dpr)),h=Math.max(1,Math.round(innerHeight*dpr));
+    const hardware=accelerated&&!!gpu;
+    if(o.gpu){
+      base.hidden=hardware;
+      o.gpu.hidden=!hardware;
+      o.gpu.width=hardware?w:1;o.gpu.height=hardware?h:1;
+    }
+    base.dataset.renderer=hardware?"webgl":accelerated?"cached-canvas2d":"canvas2d";
+    if(hardware){base.width=base.height=1;return}
     // Keep the extra backing pixels bounded on high-DPI displays.
     const factor=accelerated?Math.max(1,Math.min(1.6,Math.sqrt(12000000/(w*h)),8192/w,8192/h)):1;
     base.width=Math.round(w*factor);base.height=Math.round(h*factor);
@@ -284,9 +304,34 @@ function engine(o){
   }
   function resize(){
     dpr=devicePixelRatio||1;
+    tryGpu();
     sizeBase();
     top.width=innerWidth*dpr;top.height=innerHeight*dpr;
+    if(live){live.width=top.width;live.height=top.height;liveInk=null}
     redraw();
+  }
+  function dropGpu(){
+    if(gpu)gpu.clear();
+    gpu=null;
+    rasterView=null;
+    sizeBase();
+  }
+  function tryGpu(){
+    if(!accelerated||gpuTried||!o.gpu||!window.CaliPlusGpuTiles)return;
+    gpuTried=true;
+    try {
+      gpu=CaliPlusGpuTiles.create(o.gpu,drawEl,intersectsRaster,()=>{dropGpu();redraw()});
+    } catch(_){gpu=null}
+  }
+  function renderGpu(skip,exact){
+    if(!accelerated||!gpu)return false;
+    try {
+      gpuExact=gpu.render(els,isDark(),skip||null,view,dpr,exact);
+      return true;
+    } catch(_){
+      dropGpu();
+      return false;
+    }
   }
   function placeBase(x,y,scale){
     base.style.transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
@@ -300,6 +345,7 @@ function engine(o){
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
   }
   function paintBase(skip){
+    if(renderGpu(skip,true))return;
     const padX=accelerated?(base.width/dpr-innerWidth)/2:0;
     const padY=accelerated?(base.height/dpr-innerHeight)/2:0;
     rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
@@ -323,21 +369,24 @@ function engine(o){
   }
   function sharpenSoon(){
     clearTimeout(sharpenTimer);
-    if(!accelerated||!rasterView||rasterView.z===view.z)return;
+    const needsDetail=gpu?!gpuExact:rasterView&&rasterView.z!==view.z;
+    if(!accelerated||!needsDetail)return;
     sharpenTimer=setTimeout(()=>{
       if(!drag&&!touches.size)redraw();
     },140);
   }
   function renderView(){
-    if(!accelerated||!rasterView){redraw();return}
-    const scale=view.z/rasterView.z;
-    const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
-    if(scale<.65||scale>1.55||x>0||y>0||
-       x+base.width/dpr*scale<innerWidth||y+base.height/dpr*scale<innerHeight){
-      redraw();
-      return;
+    if(!renderGpu(null,false)){
+      if(!accelerated||!rasterView){redraw();return}
+      const scale=view.z/rasterView.z;
+      const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
+      if(scale<.65||scale>1.55||x>0||y>0||
+         x+base.width/dpr*scale<innerWidth||y+base.height/dpr*scale<innerHeight){
+        redraw();
+        return;
+      }
+      placeBase(x,y,scale);
     }
-    placeBase(x,y,scale);
     if(hooks.zoom)hooks.zoom(view.z);
     if(selBox&&showSel&&tool==="select")renderTop();
     sharpenSoon();
@@ -357,6 +406,8 @@ function engine(o){
   function setAcceleration(enabled){
     if(docMode||accelerated===enabled)return;
     accelerated=enabled;
+    if(enabled)tryGpu();
+    else if(gpu)gpu.clear();
     sizeBase();
     redraw();
   }
@@ -422,8 +473,44 @@ function engine(o){
     return{nw:[x1,y1],n:[cx,y1],ne:[x0,y1],e:[x0,cy],se:[x0,y0],s:[cx,y0],sw:[x1,y0],w:[x1,cy]}[name]}
 
   /* ---- overlay canvas: live stroke, selection box + handles, marquee ---- */
+  function clearPixels(ctx,box){
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.clearRect(box[0],box[1],box[2],box[3]);
+  }
+  function renderLivePressure(){
+    const stroke=drag&&drag.k==="draw"&&drag.el;
+    if(!lctx||!stroke||!stroke.pen||!stroke.ps)return false;
+    const dark=isDark();
+    if(!liveInk||liveInk.stroke!==stroke||liveInk.x!==view.x||liveInk.y!==view.y||liveInk.z!==view.z||liveInk.dark!==dark){
+      clearPixels(lctx,[0,0,live.width,live.height]);
+      liveInk={stroke,x:view.x,y:view.y,z:view.z,dark,next:1,tail:[0,0,top.width,top.height]};
+    }
+    const p=stroke.p,last=p.length-1;
+    if(liveInk.next<last){
+      applyView(lctx);inkStyle(lctx,stroke,dark);
+      drawPressure(lctx,stroke,liveInk.next,last-1);
+      liveInk.next=last;
+    }
+    clearPixels(tctx,liveInk.tail);
+    applyView(tctx);
+    if(last){
+      inkStyle(tctx,stroke,dark);
+      drawPressure(tctx,stroke,last,last);
+    }else drawEl(tctx,stroke,dark);
+    const start=pressureEnd(p,Math.max(0,last-1)),end=p[last];
+    const scale=dpr*view.z,padding=stroke.w*scale+2;
+    const left=Math.floor(Math.min(start[0],end[0])*scale+view.x*dpr-padding);
+    const upper=Math.floor(Math.min(start[1],end[1])*scale+view.y*dpr-padding);
+    const right=Math.ceil(Math.max(start[0],end[0])*scale+view.x*dpr+padding);
+    const lower=Math.ceil(Math.max(start[1],end[1])*scale+view.y*dpr+padding);
+    liveInk.tail=[left,upper,right-left,lower-upper];
+    return true;
+  }
   function renderTop(){
-    sync();tctx.setTransform(1,0,0,1,0,0);tctx.clearRect(0,0,top.width,top.height);applyView(tctx);
+    sync();
+    if(renderLivePressure())return;
+    if(liveInk){clearPixels(lctx,[0,0,live.width,live.height]);liveInk=null}
+    clearPixels(tctx,[0,0,top.width,top.height]);applyView(tctx);
     const d=drag,z=view.z;let box=selBox,ox=0,oy=0,list=null;
     if(d&&d.k==="draw")drawEl(tctx,d.el,isDark());
     if(d&&d.k==="move"){ox=d.dx;oy=d.dy;tctx.save();tctx.translate(ox,oy);for(const e of selected())drawEl(tctx,e,isDark());tctx.restore()}
@@ -576,7 +663,9 @@ function engine(o){
         else if(d.name==="n"||d.name==="s")sy=ry;else sx=rx;
         d.T={k:"s",ax:d.ax,ay:d.ay,sx:Math.max(.03,sx),sy:Math.max(.03,sy)}}
     }
-    renderTop();
+    if(lctx&&d.k==="draw"&&d.el.pen&&d.el.ps){
+      if(!inkFrame)inkFrame=requestAnimationFrame(()=>{inkFrame=0;renderTop()});
+    }else renderTop();
   });
   function finish(discard=false){
     const pointer=owner;owner=null;
@@ -585,6 +674,7 @@ function engine(o){
       release(pointer.id);busy(false);
     }
     if(!drag)return;
+    if(inkFrame){cancelAnimationFrame(inkFrame);inkFrame=0}
     const d=drag;drag=null;
     if(discard){if(d.k==="erase")els=d.snap;redraw();updateSel();updateCursor();return}
     if(d.k==="pan")flushView();
@@ -592,7 +682,13 @@ function engine(o){
     else if(d.k==="draw"){
       const el=d.el;
       if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){
-        commit(els.concat([el]));applyView(bctx,accelerated?rasterView:view);drawEl(bctx,el,isDark());
+        commit(els.concat([el]));
+        if(accelerated&&gpu){
+          try{gpu.append(els,el)}catch(_){dropGpu()}
+          if(!renderGpu(null,false))redraw();
+        }else{
+          applyView(bctx,accelerated?rasterView:view);drawEl(bctx,el,isDark());
+        }
       }
     }else if(d.k==="move"){
       if(Math.hypot(d.dx,d.dy)*view.z>=1)commit(els.map(e=>sel.has(e.id)?shift(e,d.dx,d.dy):e));

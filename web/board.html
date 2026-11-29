@@ -9,8 +9,9 @@ body::before{content:"";position:fixed;left:0;top:0;right:0;bottom:0;background:
 body.ruled::before{background-image:linear-gradient(#7895c5 1px,transparent 1px);background-size:100% var(--paper-step,32px);background-position-y:var(--paper-y,0px)}
 body.dark{--bg:#121212}
 body.dark.ruled::before{background-image:linear-gradient(#667eaa 1px,transparent 1px)}
-#base,#top{position:absolute;left:0;top:0;width:100%;height:100%}
-#base{transform-origin:0 0;pointer-events:none}
+#base,#gpu,#live,#top{position:absolute;left:0;top:0;width:100%;height:100%}
+#base{transform-origin:0 0}
+#base,#gpu,#live{pointer-events:none}
 #tools,#props,#acts,#zoombar{position:fixed;z-index:5}
 #tools{top:10px;left:50%;transform:translateX(-50%);flex-wrap:wrap;justify-content:center;max-width:94vw}
 #props{left:10px;top:50%;transform:translateY(-50%);flex-direction:column;padding:6px 4px;gap:4px}
@@ -23,7 +24,7 @@ body.dark.ruled::before{background-image:linear-gradient(#667eaa 1px,transparent
 #toast{position:fixed;top:60px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--isl);padding:7px 14px;border-radius:9px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
 #toast.show{opacity:1}
 </style></head><body>
-<canvas id="base"></canvas><canvas id="top"></canvas>
+<canvas id="base"></canvas><canvas id="gpu" hidden></canvas><canvas id="live"></canvas><canvas id="top"></canvas>
 <div id="tools" class="ad-isl ad-ui"></div>
 <div id="props" class="ad-isl ad-ui ad-vert"></div>
 <div id="acts" class="ad-isl ad-ui"></div>
@@ -31,6 +32,7 @@ body.dark.ruled::before{background-image:linear-gradient(#667eaa 1px,transparent
 <div id="toast"></div>
 <script>/*SETTINGS*/</script>
 <script>/*CORE*/</script>
+<script>/*GPU_TILES*/</script>
 <script>/*SCENE*/</script>
 <script>
 (function(){
@@ -51,7 +53,7 @@ C.installTips(document.body);
 const ring=C.el("div","ad-ring");document.body.appendChild(ring);
 
 let saveBase="Save to card",zenHidden=S.zen==="toggle",busyTimer=null;
-const D=C.engine({base:$("base"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,
+const D=C.engine({base:$("base"),gpu:$("gpu"),live:$("live"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,
   isDark:()=>document.body.classList.contains("dark"),
   accent:()=>getComputedStyle(document.body).getPropertyValue("--ac").trim(),
   hooks:{sel:onSel,busy:onBusy,zoom:updateZoomUI}});

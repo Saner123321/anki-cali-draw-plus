@@ -1,0 +1,171 @@
+/* Retain rasterized ink tiles on the GPU so a pan does not repaint existing ink. */
+window.CaliPlusGpuTiles = (function () {
+  "use strict";
+  const TILE = 512;
+  const GUTTER = 2;
+  const SIZE = TILE + 2 * GUTTER;
+  const CACHE_TILES = 36;
+
+  function makeProgram(gl) {
+    const program = gl.createProgram();
+    const sources = [
+      [gl.VERTEX_SHADER, `
+        attribute vec2 a_position;
+        uniform vec4 u_box;
+        varying vec2 v_uv;
+        void main() {
+          gl_Position = vec4(u_box.xy + a_position * u_box.zw, 0.0, 1.0);
+          v_uv = (a_position * ${TILE}.0 + ${GUTTER}.0) / ${SIZE}.0;
+        }`],
+      [gl.FRAGMENT_SHADER, `
+        precision mediump float;
+        uniform sampler2D u_ink;
+        varying vec2 v_uv;
+        void main() {
+          gl_FragColor = texture2D(u_ink, v_uv);
+        }`],
+    ];
+    for (const [type, source] of sources) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        gl.deleteShader(shader);
+        gl.deleteProgram(program);
+        return null;
+      }
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    gl.bindAttribLocation(program, 0, "a_position");
+    gl.linkProgram(program);
+    if (gl.getProgramParameter(program, gl.LINK_STATUS)) return program;
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  function create(canvas, drawStroke, intersects, onLost) {
+    const gl = canvas.getContext("webgl", {
+      alpha: true, premultipliedAlpha: true, antialias: false,
+      depth: false, stencil: false, failIfMajorPerformanceCaveat: true,
+    });
+    if (!gl) return null;
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    if (debug && /swiftshader|llvmpipe|warp|software|microsoft basic render/i.test(
+      gl.getParameter(debug.UNMASKED_RENDERER_WEBGL))) return null;
+    const program = makeProgram(gl);
+    if (!program) return null;
+    canvas.addEventListener("webglcontextlost", onLost);
+
+    const quad = gl.createBuffer();
+    if (!quad) return null;
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.useProgram(program);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    const box = gl.getUniformLocation(program, "u_box");
+
+    const tiles = new Map();
+    let scene = null, dark = false, skipped = null, rasterScale = 0;
+
+    function clear() {
+      for (const tile of tiles.values()) {
+        if (tile.texture) gl.deleteTexture(tile.texture);
+      }
+      tiles.clear();
+    }
+    function paint(tile, stroke) {
+      if (!tile.ctx) {
+        const surface = document.createElement("canvas");
+        surface.width = surface.height = SIZE;
+        tile.ctx = surface.getContext("2d");
+        tile.ctx.setTransform(rasterScale, 0, 0, rasterScale, GUTTER - tile.x, GUTTER - tile.y);
+      }
+      drawStroke(tile.ctx, stroke, dark);
+      tile.dirty = true;
+    }
+    function touches(tile, stroke) {
+      return intersects(stroke, (tile.x - GUTTER) / rasterScale, (tile.y - GUTTER) / rasterScale,
+        (tile.x + TILE + GUTTER) / rasterScale, (tile.y + TILE + GUTTER) / rasterScale);
+    }
+    function lookup(column, row) {
+      const key = column + "," + row;
+      let tile = tiles.get(key);
+      if (tile) tiles.delete(key);
+      else {
+        tile = {x: column * TILE, y: row * TILE, ctx: null, texture: null, dirty: false};
+        for (const stroke of scene) {
+          if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) paint(tile, stroke);
+        }
+      }
+      tiles.set(key, tile);
+      return tile;
+    }
+    function bindTile(tile) {
+      if (tile.dirty) {
+        if (!tile.texture) {
+          tile.texture = gl.createTexture();
+          if (!tile.texture) throw new Error("Could not allocate an ink texture");
+          gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
+          if (gl.getError() !== gl.NO_ERROR) throw new Error("Could not upload an ink texture");
+        } else {
+          gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
+        }
+        tile.dirty = false;
+      } else {
+        gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+      }
+      return tile.texture;
+    }
+    function append(strokes, stroke) {
+      if (scene !== null && !skipped && rasterScale) {
+        scene = strokes;
+        for (const tile of tiles.values()) if (touches(tile, stroke)) paint(tile, stroke);
+      }
+    }
+    function render(strokes, nextDark, skip, view, dpr, exact) {
+      const scale = view.z * dpr;
+      const ratio = scale / rasterScale;
+      const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .8 || ratio > 1.55;
+      if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale) clear();
+      if (replaceScale) rasterScale = scale;
+      scene = strokes;
+      dark = nextDark;
+      skipped = skip;
+      const factor = scale / rasterScale;
+      const step = TILE * factor;
+      const x = view.x * dpr, y = view.y * dpr;
+      const w = canvas.width, h = canvas.height;
+      const left = Math.floor(-x / step), right = Math.ceil((w - x) / step);
+      const top = Math.floor(-y / step), bottom = Math.ceil((h - y) / step);
+      gl.viewport(0, 0, w, h);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      for (let row = top; row < bottom; row++) {
+        for (let column = left; column < right; column++) {
+          const tile = lookup(column, row);
+          if (!tile.ctx || !bindTile(tile)) continue;
+          gl.uniform4f(box, 2 * (x + tile.x * factor) / w - 1, 1 - 2 * (y + tile.y * factor) / h,
+            2 * step / w, -2 * step / h);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+      }
+      const limit = Math.max(CACHE_TILES, (right - left) * (bottom - top));
+      for (const [key, tile] of tiles) {
+        if (tiles.size <= limit) break;
+        if (tile.texture) gl.deleteTexture(tile.texture);
+        tiles.delete(key);
+      }
+      return scale === rasterScale;
+    }
+    return {render, append, clear};
+  }
+  return {create};
+})();

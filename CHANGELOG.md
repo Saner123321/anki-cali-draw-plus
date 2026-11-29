@@ -1,5 +1,19 @@
 # 更新日志 · Changelog
 
+## v0.1.11
+
+### 简体中文
+
+- 硬件加速开启且 WebGL 可用时，已画好的笔迹按区域缓存为 GPU 纹理。拖过一个屏幕再拖回来，可以直接复用仍在缓存里的笔迹。
+- 长压感笔画只补画新增的线段，并按屏幕刷新节奏更新预览，减少连续书写时的 CPU 重绘。
+- WebGL 不可用或中途丢失时，画板自动回到 Canvas 绘制。硬件加速仍默认开启，可以在画板设置中关闭。
+
+### English
+
+- With hardware acceleration enabled and WebGL available, the blackboard keeps completed ink in GPU texture tiles for reuse across long pans.
+- Long pressure-sensitive strokes render newly sampled segments incrementally and refresh their preview once per display frame.
+- The blackboard falls back to Canvas when WebGL is unavailable or its context is lost. Hardware acceleration can be turned off in Blackboard settings.
+
 ## v0.1.10
 
 ### 简体中文

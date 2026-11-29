@@ -13,7 +13,7 @@ Advanced keys (for hand-editing `config.json`):
 - `placement` – `beside`, `overlay` or `remember`.
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.
 - `board_paper` – `plain` or `ruled`. Saved and copied drawings use the export background setting.
-- `hardware_acceleration` – defaults to `true`. Reuse the blackboard's ink layer for pan and zoom, and allow accelerated Canvas2D when supported by Qt WebEngine. Applies to the blackboard.
+- `hardware_acceleration` – defaults to `true`. Use WebGL ink tiles when available, with cached Canvas2D as a fallback. Applies to the blackboard.
 - `solid_background` – `true` = always solid (100 %), ignoring `board_opacity`.
 - `pressure_enabled`, `pressure_strength` – stylus pressure sensitivity (0-100).
 - `touch_mode` – `pan` enables finger pan and pinch on the blackboard. `ink` allows drawing with a finger. In annotation mode, `pan` scrolls the current card.

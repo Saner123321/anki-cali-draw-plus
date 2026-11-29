@@ -312,7 +312,7 @@ def editor_window_controls(board, editor):
     js(board.web, "ankiBridge.nudge(-7)")
     change_language("en", "常规", acceleration=True)
     assert board.web.settings().testAttribute(canvas_acceleration)
-    until(lambda: js(board.web, "document.getElementById('base').style.willChange === 'transform'"), "hardware acceleration turned on")
+    until(lambda: js(board.web, "document.getElementById('base').dataset.renderer !== 'canvas2d'"), "hardware acceleration turned on")
     assert board.bar.maximize_button.toolTip() == "Restore"
     change_language("auto", "General", paper="plain")
     until(lambda: js(board.web, "!document.body.classList.contains('ruled')"), "plain paper restored")
@@ -496,7 +496,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.9"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.10"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

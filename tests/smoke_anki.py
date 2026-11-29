@@ -330,12 +330,13 @@ def frame_cursor_and_snap(board):
     from unittest.mock import patch
 
     from aqt.qt import (QApplication, QEvent, QInputDevice, QMouseEvent, QPoint, QPointF,
-                        QPointingDevice, QRect, Qt)
+                        QPointingDevice, Qt)
     from anki_cali_draw_plus import blackboard
 
     def mouse(widget, kind, point, *, buttons=Qt.MouseButton.LeftButton, device=None):
         button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
-        event = QMouseEvent(kind, QPointF(widget.mapFromGlobal(point)), QPointF(point),
+        point = QPointF(point)
+        event = QMouseEvent(kind, widget.mapFromGlobal(point), point,
                             button, buttons, Qt.KeyboardModifier.NoModifier,
                             device or QPointingDevice.primaryPointingDevice())
         QApplication.sendEvent(widget, event)
@@ -353,20 +354,37 @@ def frame_cursor_and_snap(board):
 
     if sys.platform != "win32":
         return
+    from ctypes.wintypes import POINT
+
+    import win32con
+    import win32gui
+    from anki_cali_draw_plus import windows_snap
+
     with patch.object(blackboard, "_mouse_message_info", return_value=0xFF515782):
         mouse(strip, QEvent.Type.MouseMove, corner, buttons=Qt.MouseButton.NoButton)
         assert strip.cursor().shape() == Qt.CursorShape.ArrowCursor
     normal = board.geometry()
     scene = js(board.web, "ankiBridge.dump()")
-    work = board.screen().availableGeometry()
-    monitor = board.screen().geometry()
-    half = work.width() // 2
+    screen = board.screen()
+    logical = screen.geometry()
+    ratio = screen.devicePixelRatio()
+    hwnd = int(board.winId())
+    info = windows_snap.monitor_info(POINT(*win32gui.ClientToScreen(hwnd, (20, 20))))
+    assert info is not None
+    monitor, work = info.monitor, info.work
+    middle = (work.left + work.right) // 2
+    y = (work.top + work.bottom) // 2
     zones = (
-        (QPoint(monitor.left(), work.center().y()), QRect(work.x(), work.y(), half, work.height())),
-        (QPoint(monitor.right(), work.center().y()), QRect(work.x() + half, work.y(), work.width() - half, work.height())),
-        (work.center(), None),
+        (POINT(monitor.left, y), (work.left, work.top, middle, work.bottom)),
+        (POINT(monitor.right - 1, y), (middle, work.top, work.right, work.bottom)),
+        (POINT(middle, y), None),
     )
     bar = board.bar
+
+    def post_mouse(message, x, y, keys=win32con.MK_LBUTTON):
+        packed = (x & 0xffff) | ((y & 0xffff) << 16)
+        win32gui.PostMessage(hwnd, message, keys, packed)
+
     try:
         board.resize(500, normal.height())
         until(lambda: js(board.web, """
@@ -374,19 +392,38 @@ def frame_cursor_and_snap(board):
             < document.getElementById('acts').getBoundingClientRect().top
         """), "zoom and drawing actions are accessible in a narrow window")
         board.setGeometry(normal)
-        for point, expected in zones:
-            mouse(bar, QEvent.Type.MouseButtonPress, bar.mapToGlobal(QPoint(140, 12)))
-            mouse(bar, QEvent.Type.MouseMove, point)
-            if expected is not None:
-                assert bar._preview.isVisible() and bar._preview.geometry() == expected
-            mouse(bar, QEvent.Type.MouseButtonRelease, point, buttons=Qt.MouseButton.NoButton)
+        for native, expected in zones:
+            point = QPointF(logical.x() + (native.x - monitor.left) / ratio,
+                            logical.y() + (native.y - monitor.top) / ratio)
+            if native.x == monitor.right - 1 and ratio == 2 and (monitor.right - monitor.left) % 2 == 0:
+                assert QApplication.screenAt(point.toPoint()) is not screen, "the old rounding failure must be exercised"
+            with patch.object(windows_snap, "_cursor_position", return_value=native):
+                post_mouse(win32con.WM_LBUTTONDOWN, round((bar.x() + 140) * ratio), round((bar.y() + 12) * ratio))
+                until(lambda: bar._press is not None, "Windows dispatched the title-bar press")
+                post_mouse(win32con.WM_MOUSEMOVE, *win32gui.ScreenToClient(hwnd, (native.x, native.y)))
+                until(lambda: bar._drag_offset is not None, "Windows dispatched the title-bar move")
+                if expected is not None:
+                    assert bar._preview.isVisible()
+                    preview_bounds = win32gui.GetWindowRect(int(bar._preview.winId()))
+                    assert preview_bounds == expected, (preview_bounds, expected)
+                post_mouse(win32con.WM_LBUTTONUP, *win32gui.ScreenToClient(hwnd, (native.x, native.y)), keys=0)
+                until(lambda: bar._press is None, "Windows dispatched the title-bar release")
             assert not bar._preview.isVisible()
             if expected is not None:
-                assert board.frameGeometry() == expected and bar.is_snapped()
+                assert win32gui.GetWindowRect(hwnd) == expected and bar.is_snapped()
+                assert win32gui.ClientToScreen(hwnd, (0, 0)) == expected[:2]
+                assert win32gui.ClientToScreen(hwnd, win32gui.GetClientRect(hwnd)[2:]) == expected[2:]
+                assert all(strip.isHidden() for strip in board._resize_strips)
+                board.layout().activate()
+                assert board.web.x() == 0 and board.web.width() == board.width()
+                assert board.web.geometry().bottom() == board.rect().bottom()
             else:
                 assert board.size() == normal.size() and not bar.is_snapped()
+                assert all(strip.isVisible() for strip in board._resize_strips)
         assert js(board.web, "ankiBridge.dump()") == scene
     finally:
+        bar._end_drag()
+        bar.clear_snap()
         board.setGeometry(normal)
 
 
@@ -446,7 +483,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.6"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.7"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

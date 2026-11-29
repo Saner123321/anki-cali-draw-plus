@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.1.8
+
+### 简体中文
+
+- 修复高 DPI 缩放下把画板拖到最右边时有时无法贴靠的问题。
+- 左右半屏按 Windows 工作区的物理像素对齐。贴靠时收起画板的调宽边框，拖开后重新显示。
+
+### English
+
+- Fix missed right-edge snaps when display scaling rounds the pointer position outside the screen.
+- Align both snapped halves to the Windows work area in physical pixels. The blackboard hides its resize frame while snapped and restores it when dragged away.
+
 ## v0.1.7
 
 ### 简体中文

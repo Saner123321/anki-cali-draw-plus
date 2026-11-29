@@ -51,18 +51,16 @@ from .drawing_media import MAX_SVG_BYTES, DrawingRef, drawing_refs, load_scene, 
 from .i18n import tr, web_strings
 
 if sys.platform == "win32":
-    from ctypes import WinDLL, c_ssize_t
+    from . import windows_snap
 
-    _mouse_message_info = WinDLL("user32").GetMessageExtraInfo
-    _mouse_message_info.argtypes = ()
-    _mouse_message_info.restype = c_ssize_t
+    _mouse_message_info = windows_snap.mouse_message_info
 else:
+    windows_snap = None
     _mouse_message_info = None
 
 ADDON = mw.addonManager.addonFromModule(__name__)
 GEOM_KEY = "caliDrawPlusBoard"
 EDGE = 5  # px of frame around the web view that acts as the resize border
-SNAP_EDGE = 12  # distance from the monitor edge in logical pixels
 
 PALETTE = {
     "light": {"bar": "#f4f4f8", "fg": "#1e1e1e", "bd": "#e1e1ea"},
@@ -205,20 +203,6 @@ def _global_pos(ev) -> QPoint:
     return ev.globalPosition().toPoint() if hasattr(ev, "globalPosition") else ev.globalPos()
 
 
-def _snap_area(point: QPoint) -> QRect:
-    screen = QGuiApplication.screenAt(point)
-    if screen is None:
-        return QRect()
-    monitor = screen.geometry()
-    work = screen.availableGeometry()
-    half = work.width() // 2
-    if point.x() <= monitor.left() + SNAP_EDGE:
-        return QRect(work.x(), work.y(), half, work.height())
-    if point.x() >= monitor.right() - SNAP_EDGE:
-        return QRect(work.x() + half, work.y(), work.width() - half, work.height())
-    return QRect()
-
-
 @dataclass
 class EditorTarget:
     editor: Any
@@ -242,7 +226,8 @@ class DragBar(QWidget):
         self.board = board
         self._press: tuple[QPoint, QPoint] | None = None
         self._drag_offset: QPoint | None = None
-        self._snapped = QRect()
+        self._snap_target: windows_snap.SnapTarget | None = None
+        self._snapped: windows_snap.Bounds | None = None
         self._unsnapped_size = QSize()
         self._preview: QRubberBand | None = None
         self.setObjectName("ankidrawBar")
@@ -292,8 +277,9 @@ class DragBar(QWidget):
     def mousePressEvent(self, ev) -> None:  # noqa: N802
         if ev.button() != Qt.MouseButton.LeftButton:
             return
-        if sys.platform == "win32":
+        if windows_snap:
             self._press = _global_pos(ev), self.mapTo(self.board, _event_pos(ev))
+            self.grabMouse()
             ev.accept()
         elif not self.board.isMaximized():
             handle = self.window().windowHandle()
@@ -301,7 +287,20 @@ class DragBar(QWidget):
                 handle.startSystemMove()
 
     def is_snapped(self) -> bool:
-        return not self._snapped.isEmpty() and self.board.frameGeometry() == self._snapped
+        return self._snapped is not None
+
+    def clear_snap(self) -> None:
+        if self._snapped is not None:
+            self._snapped = None
+            self.board.set_snapped_frame(False)
+
+    def restore_snap(self) -> None:
+        if self._snapped is None or self.board.isMinimized() or self.board.isMaximized():
+            return
+        hwnd = int(self.board.winId())
+        self.board.set_snapped_frame(True)
+        if windows_snap.window_bounds(hwnd) != self._snapped and not windows_snap.set_bounds(hwnd, self._snapped):
+            self.clear_snap()
 
     def mouseMoveEvent(self, ev) -> None:  # noqa: N802
         if self._press is None:
@@ -318,10 +317,11 @@ class DragBar(QWidget):
             if self.board.isMaximized():
                 self.board.showNormal()
                 offset.setX(round(fraction * self.board.width()))
-            if self.is_snapped():
+            was_snapped = self.is_snapped()
+            self.clear_snap()
+            if was_snapped:
                 self.board.resize(self._unsnapped_size)
                 offset.setX(round(fraction * self.board.width()))
-            self._snapped = QRect()
             self._drag_offset = offset
 
         screen = QGuiApplication.screenAt(point)
@@ -329,38 +329,44 @@ class DragBar(QWidget):
         if screen is not None:
             top_left.setY(max(top_left.y(), screen.availableGeometry().top()))
         self.board.move(top_left)
-        area = _snap_area(point)
-        if area.isEmpty():
+        self._snap_target = windows_snap.current_target(self._snap_target)
+        if self._snap_target is None:
             if self._preview is not None:
                 self._preview.hide()
         else:
-            self._show_preview(area)
+            self._show_preview(self._snap_target.bounds)
 
-    def _show_preview(self, area: QRect) -> None:
+    def _show_preview(self, bounds: windows_snap.Bounds) -> None:
         if self._preview is None:
-            self._preview = QRubberBand(QRubberBand.Shape.Rectangle, self.board)
+            self._preview = QRubberBand(QRubberBand.Shape.Rectangle)
             self._preview.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
                                          | Qt.WindowType.WindowTransparentForInput
                                          | Qt.WindowType.WindowDoesNotAcceptFocus)
             self._preview.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        if self._preview.geometry() != area:
-            self._preview.setGeometry(area)
-        self._preview.show()
+            self.destroyed.connect(self._preview.deleteLater)
+        if not self._preview.isVisible():
+            self._preview.show()
+        hwnd = int(self._preview.winId())
+        if windows_snap.window_bounds(hwnd) != bounds:
+            windows_snap.set_bounds(hwnd, bounds)
 
     def _end_drag(self) -> None:
         self._press = self._drag_offset = None
+        self._snap_target = None
+        if QWidget.mouseGrabber() is self:
+            self.releaseMouse()
         if self._preview is not None:
             self._preview.hide()
 
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
         if ev.button() != Qt.MouseButton.LeftButton:
             return
-        area = _snap_area(_global_pos(ev)) if self._drag_offset is not None else QRect()
+        target = windows_snap.current_target(self._snap_target) if self._drag_offset is not None else None
         self._end_drag()
-        if not area.isEmpty():
+        if target is not None:
             self._unsnapped_size = self.board.size()
-            self._snapped = area
-            self.board.setGeometry(area)
+            self._snapped = target.bounds
+            self.restore_snap()
 
     def mouseDoubleClickEvent(self, ev) -> None:  # noqa: N802
         if ev.button() == Qt.MouseButton.LeftButton:
@@ -370,6 +376,11 @@ class DragBar(QWidget):
     def hideEvent(self, ev) -> None:  # noqa: N802
         self._end_drag()
         super().hideEvent(ev)
+
+    def event(self, ev) -> bool:
+        if ev.type() == QEvent.Type.UngrabMouse and self._press is not None:
+            self._end_drag()
+        return super().event(ev)
 
 
 class ResizeStrip(QWidget):
@@ -462,12 +473,15 @@ class BlackboardWindow(QWidget):
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        layout.addWidget(ResizeStrip(self, horizontal=True), 0, 0, 1, 3)
-        layout.addWidget(ResizeStrip(self, horizontal=False), 1, 0, 2, 1)
+        top, bottom = (ResizeStrip(self, horizontal=True) for _ in range(2))
+        left, right = (ResizeStrip(self, horizontal=False) for _ in range(2))
+        self._resize_strips = (top, bottom, left, right)
+        layout.addWidget(top, 0, 0, 1, 3)
+        layout.addWidget(left, 1, 0, 2, 1)
         layout.addWidget(self.bar, 1, 1)
         layout.addWidget(self.web, 2, 1)
-        layout.addWidget(ResizeStrip(self, horizontal=False), 1, 2, 2, 1)
-        layout.addWidget(ResizeStrip(self, horizontal=True), 3, 0, 1, 3)
+        layout.addWidget(right, 1, 2, 2, 1)
+        layout.addWidget(bottom, 3, 0, 1, 3)
         layout.setRowStretch(2, 1)
         layout.setColumnStretch(1, 1)
 
@@ -533,6 +547,7 @@ class BlackboardWindow(QWidget):
             self._attach_to_owner()
             self.setWindowState(state)
             self.show()  # the native window was recreated
+            self.bar.restore_snap()
         self._push_settings()
         self.bar.refresh_labels()
         settings = (cfg.get("placement", "beside"), cfg.get("width", 620))
@@ -642,6 +657,12 @@ class BlackboardWindow(QWidget):
     # ------------------------------------------------------------------
     # Frameless-window resizing (the EDGE-px frame around the web view)
     # ------------------------------------------------------------------
+    def set_snapped_frame(self, snapped: bool) -> None:
+        for strip in self._resize_strips:
+            strip.setVisible(not snapped)
+        if windows_snap:
+            windows_snap.square_corners(int(self.winId()), snapped)
+
     def _edges_at(self, pos: QPoint) -> Qt.Edge | None:
         if self.isMaximized():
             return None
@@ -690,6 +711,8 @@ class BlackboardWindow(QWidget):
         super().changeEvent(event)
         if event.type() == QEvent.Type.WindowStateChange and hasattr(self, "bar"):
             self.bar.refresh_labels()
+            if self.bar.is_snapped():
+                QTimer.singleShot(0, self.bar.restore_snap)
 
     def hide_panel(self) -> None:
         if self.isVisible() and get_config().get("placement") == "remember":
@@ -768,6 +791,7 @@ class BlackboardWindow(QWidget):
             mw.activateWindow()
 
     def _place(self) -> None:
+        self.bar.clear_snap()
         cfg = get_config()
         placement = cfg.get("placement", "beside")
         owner = self._owner()

@@ -469,6 +469,7 @@ def add_mode(mw, addon):
     clipboard_roundtrip(mw, board, editor)
     js(board.web, whole("Insert into note"))
     ref = until(lambda: drawing_refs("Back", editor.note["Back"]), "image inserted in Add mode")[0]
+    assert "max-height: none" in editor.note["Back"]
     until(lambda: editor_image(editor.web, ref.filename), "Add editor image")
     dialog.addCards()
     until(lambda: any(ref.filename in mw.col.get_note(nid)["Back"]
@@ -483,7 +484,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.7"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.8"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -523,6 +524,77 @@ def github_update(mw, addon):
     finally:
         updater.askUser, updater.showInfo, updater.showWarning, updater.openLink = ask, info, warning, open_link
         updater._api_release_descriptor = api_descriptor
+
+
+def tall_drawing_in_preview_and_review(mw):
+    from aqt.qt import QBuffer, QImage, QIODevice
+    from anki_cali_draw_plus.blackboard import save_config
+    from anki_cali_draw_plus.drawing_media import DEFAULT_IMAGE_HTML, media_name
+
+    col = mw.col
+    svg = (b'<svg xmlns="http://www.w3.org/2000/svg" width="657" height="2420" viewBox="0 0 657 2420">'
+           b'<path stroke="black" d="M10 10 L650 2400"/></svg>')
+    filename = col.media.write_data(media_name(svg), svg)
+    image = QImage(1080, 2400, QImage.Format.Format_RGB32)
+    image.fill(0xFF445566)
+    data = QBuffer()
+    data.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(data, "PNG")
+    raster = col.media.write_data("cali-test-raster.png", bytes(data.data()))
+    styled = save_config()["image_html"].format(filename=filename, width=657)
+    assert styled == DEFAULT_IMAGE_HTML.format(filename=filename, width=657)
+    deck = col.decks.id(f"Cali Plus tall drawing test {time.time_ns()}")
+    note = col.new_note(col.models.by_name("Basic"))
+    note["Front"] = (
+        f'<img id="legacy" src="{filename}" width="657"><br>'
+        f'{styled.replace("<img ", "<img id=portable ", 1)}<br>'
+        f'<img id="raster" src="{raster}">'
+    )
+    note["Back"] = "Tall drawing test"
+    col.add_note(note, deck)
+
+    measure = """(() => {
+      const read=id=>{
+        const img=document.getElementById(id);
+        if(!img?.naturalWidth)return null;
+        const b=img.getBoundingClientRect();
+        return [b.width,b.height,getComputedStyle(img).maxHeight];
+      };
+      const sizes=['legacy','portable','raster'].map(read);
+      return sizes.every(Boolean) && [document.getElementById('qa').clientWidth,...sizes];
+    })()"""
+
+    def verify(web):
+        available, legacy, portable, control = until(lambda: js(web, measure), "all tall test images loaded")
+        for width, height, max_height in (legacy, portable):
+            assert max_height == "none"
+            assert abs(width - min(657, available)) <= 1, (width, available)
+            assert abs(height - width * 2420 / 657) <= 1, (width, height)
+        assert control[2] != "none" and control[1] < legacy[1]
+        return legacy[0]
+
+    browser = real_editor(col, note)
+    try:
+        browser.onTogglePreview()
+        preview = until(lambda: browser._previewer and browser._previewer._web and browser._previewer, "browser preview shown")
+        preview.resize(820, 575)
+        normal = verify(preview._web)
+        preview.resize(400, 575)
+        until(lambda: verify(preview._web) < normal, "tall drawing fits a narrow preview")
+        js(preview._web, 'document.getElementById("cali-plus-card-images").remove()')
+        _, legacy, portable, _ = js(preview._web, measure)
+        assert legacy[2] != "none" and portable[2] == "none"
+    finally:
+        browser.close()
+
+    assert mw.state == "review"
+    reviewer = mw.reviewer
+    reviewer.card = note.cards()[0]
+    reviewer._showQuestion()
+    verify(reviewer.web)
+    reviewer._showAnswer()
+    until(lambda: js(reviewer.web, "document.getElementById('qa').innerText.includes('Tall drawing test')"), "answer rendered")
+    verify(reviewer.web)
 
 
 def run():
@@ -647,6 +719,7 @@ def run():
             board.hide_panel()
             add_mode(mw, add_on)
             review_tools(mw, add_on, actual)
+            tall_drawing_in_preview_and_review(mw)
             fixture.write_text(json.dumps({**original, "updated": changed.filename}))
         else:
             github_update(mw, add_on)

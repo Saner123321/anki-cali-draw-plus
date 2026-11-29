@@ -8,6 +8,7 @@ Advanced keys (for hand-editing `config.json`):
 - `save_to_card.insert_position` – `end`, `start` or `replace`.
 - `save_to_card.export_scale` – size of the picture on the card: `1` = as drawn, `2` = twice as large ... (0.25 – 8).
 - `save_to_card.image_html` – HTML for a new drawing. Include one `<img src="{filename}">`. `{width}` is the display width in pixels. Updating an existing drawing preserves its image attributes and surrounding HTML.
+- The default image markup lets tall drawings scroll vertically at their fitted width. Desktop Preview and Review apply the same behavior to older Plus drawings.
 - `persistence` – `clear_on_next`, `per_card` or `keep`.
 - `placement` – `beside`, `overlay` or `remember`.
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.

@@ -47,7 +47,7 @@ from aqt.utils import askUser, restoreGeom, saveGeom, tooltip
 from aqt.webview import AnkiWebView
 
 from .drawing_clipboard import copy_drawing, paste_strokes
-from .drawing_media import MAX_SVG_BYTES, DrawingRef, drawing_refs, load_scene, media_name
+from .drawing_media import DEFAULT_IMAGE_HTML, MAX_SVG_BYTES, DrawingRef, drawing_refs, load_scene, media_name
 from .i18n import tr, web_strings
 
 if sys.platform == "win32":
@@ -72,7 +72,7 @@ DEFAULT_SAVE = {
     "paste_mode": "ask",  # "ask" every time, or "field" = always target_field
     "target_field": "",  # "" = last field of the note
     "insert_position": "end",  # "end" | "start" | "replace"
-    "image_html": '<img src="{filename}" width="{width}">',  # {width} = size on the card in px
+    "image_html": DEFAULT_IMAGE_HTML,
     "export_scale": 2,
     "export_dark_mode": False,
     "export_background": True,
@@ -83,13 +83,13 @@ def get_config() -> dict:
     return mw.addonManager.getConfig(ADDON) or {}
 
 
-_LEGACY_IMAGE_HTML = '<img src="{filename}">'
+_LEGACY_IMAGE_HTML = {'<img src="{filename}">', '<img src="{filename}" width="{width}">'}
 
 
 def save_config() -> dict:
     """The ``save_to_card`` section merged over defaults (user may omit keys)."""
     cfg = {**DEFAULT_SAVE, **(get_config().get("save_to_card") or {})}
-    if cfg["image_html"].strip() == _LEGACY_IMAGE_HTML:  # old default saved by earlier versions
+    if cfg["image_html"].strip() in _LEGACY_IMAGE_HTML:  # old defaults saved by earlier versions
         cfg["image_html"] = DEFAULT_SAVE["image_html"]
     return cfg
 

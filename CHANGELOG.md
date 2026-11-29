@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.1.9
+
+### 简体中文
+
+- 修复 Anki 预览和复习时竖长手写图被压在一个屏幕高度内、字迹缩得太小的问题。手写图现在按可用宽度等比显示，较长的部分可以滚动查看。已有 Plus 绘图在桌面 Anki 中也会使用这一显示方式。
+
+### English
+
+- Fix tall handwriting being squeezed into one screen height in Anki Preview and Review. Drawings now fit the available width and can extend down the card at their original aspect ratio. This also applies to existing Plus drawings on desktop Anki.
+
 ## v0.1.8
 
 ### 简体中文

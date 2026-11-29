@@ -18,7 +18,7 @@ from aqt.utils import tooltip
 from .annotation import AnnotationOverlay
 from .blackboard import BlackboardWindow, get_config
 from .drawing_clipboard import editor_copy_action, editor_paste_mime
-from .drawing_media import drawing_refs, read_scene
+from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
 from .i18n import tr
 from .settings import SettingsDialog
 from .updater import check_for_updates
@@ -280,6 +280,18 @@ def _style_toolbar(web_content, context) -> None:
     )
 
 
+def _style_card_drawings(web_content, context) -> None:
+    from aqt.browser.previewer import Previewer
+    from aqt.reviewer import Reviewer
+
+    if isinstance(context, (Previewer, Reviewer)):
+        web_content.head += (
+            '<style id="cali-plus-card-images">'
+            'img[src^="cali-plus-"][src$=".svg"],img[src*="/cali-plus-"][src$=".svg"]'
+            f'{{{DRAWING_DISPLAY_STYLE}}}</style>'
+        )
+
+
 def _on_config_updated(_cfg: dict) -> None:
     for label, action in _menu_actions.items():
         action.setText(tr(label))
@@ -352,6 +364,7 @@ def _setup() -> None:
     if hasattr(gui_hooks, "editor_will_show_context_menu"):
         gui_hooks.editor_will_show_context_menu.append(editor_copy_action)
     gui_hooks.webview_will_set_content.append(_style_toolbar)
+    gui_hooks.webview_will_set_content.append(_style_card_drawings)
     gui_hooks.webview_did_receive_js_message.append(_overlay.on_js_message)
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.profile_will_close.append(_on_profile_close)

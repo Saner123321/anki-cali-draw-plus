@@ -13,6 +13,8 @@ from xml.etree import ElementTree
 MEDIA_NAME = re.compile(r"cali-plus-[a-f0-9]{32}\.svg")
 MAX_SVG_BYTES = 24 * 1024 * 1024
 SVG_NS = "{http://www.w3.org/2000/svg}"
+DRAWING_DISPLAY_STYLE = "max-height: none"
+DEFAULT_IMAGE_HTML = f'<img src="{{filename}}" width="{{width}}" style="{DRAWING_DISPLAY_STYLE}">'
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 _ATTR = re.compile(r"""\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?""")
 

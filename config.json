@@ -27,7 +27,7 @@
     "paste_mode": "ask",
     "target_field": "",
     "insert_position": "end",
-    "image_html": "<img src=\"{filename}\" width=\"{width}\">",
+    "image_html": "<img src=\"{filename}\" width=\"{width}\" style=\"max-height: none\">",
     "export_scale": 1,
     "export_dark_mode": false,
     "export_background": true

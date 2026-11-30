@@ -9,9 +9,10 @@ from aqt import mw
 from aqt.qt import QApplication, QBuffer, QByteArray, QImage, QImageReader, QIODevice, QMimeData, QSize, Qt
 from aqt.utils import tooltip
 
-from .drawing_media import (MAX_SVG_BYTES, MEDIA_NAME, clipboard_media_names, load_clipboard_svg,
+from .drawing_media import (MAX_SVG_BYTES, MEDIA_NAME, clipboard_media_names, compact_svg, load_clipboard_svg,
                             media_name, read_scene, read_svg)
 from .i18n import tr
+from .media_cleanup import queue_media_check
 
 DRAWING_MIME = "application/vnd.anki-cali-draw-plus.svg"
 MAX_PREVIEW_BASE64 = 24 * 1024 * 1024
@@ -129,10 +130,12 @@ def editor_paste_mime(mime: QMimeData, web, _internal: bool, _extended: bool, dr
     try:
         svg = _drawing_bytes(mime)
         width, _scene = load_clipboard_svg(svg)
+        svg = compact_svg(svg)
         expected = media_name(svg)
         filename = mw.col.media.write_data(expected, svg)
         if filename != expected:
             raise ValueError("Anki could not keep the drawing media filename.")
+        queue_media_check(filename)
         result.setHtml(f'<img src="{filename}" width="{width}">')
     except (ValueError, OSError, BackendError) as exc:
         tooltip(tr(str(exc)), parent=web)

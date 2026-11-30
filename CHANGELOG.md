@@ -1,5 +1,21 @@
 # 更新日志 · Changelog
 
+## v0.1.12
+
+### 简体中文
+
+- 画板默认在起始窗口所在屏幕的右半边打开，可在设置中改用原来的打开位置。
+- 大画布的 WebGL 笔迹缓存分帧补绘。收到笔尖悬停等信号时结束异常滞留的书写状态，恢复工具栏和画布手势。
+- SVG 无损压缩可编辑的笔迹数据并精简显示路径，保留笔迹采样、压感和显示效果。
+- 重启后自动检查上次编辑替换的旧绘图。工具菜单里的 **清理未使用的 Plus 绘图…** 也可检查旧文件。只有确认未引用的绘图会进入 Anki 媒体回收站。
+
+### English
+
+- The blackboard defaults to the right half of the screen containing the window that opened it. Other placements are available in settings.
+- Large WebGL canvases rebuild their ink tiles over several frames. Pen hover and other recovery signals release stuck handwriting input and restore the toolbar and gestures.
+- SVG exports compress the editable data losslessly and use more compact paths while preserving the appearance, coordinates, and pressure samples.
+- After restart, Plus checks the drawings replaced during the previous session. **Clean unused Plus drawings…** in the Tools menu also finds older files. Unreferenced drawings move to Anki's media trash.
+
 ## v0.1.11
 
 ### 简体中文

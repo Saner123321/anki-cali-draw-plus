@@ -19,6 +19,13 @@ _NATIVE = {
     "Beside the Anki window": "Anki 窗口旁", "Over the card (overlay)": "覆盖卡片", "Where I left it last time": "记住上次的位置",
     "Opens:": "打开位置：", "Width:": "宽度：", "Opacity:": "不透明度：",
     "Background pattern:": "背景样式：", "Plain": "纯色", "Ruled": "横线",
+    "Right half of the screen": "屏幕右半边",
+    "Clean unused Plus drawings…": "清理未使用的 Plus 绘图…",
+    "Close the Add, Browse or Edit windows before cleaning unused drawings.": "请关闭添加、浏览和编辑窗口，再清理未使用的绘图。",
+    "Wait for media sync to finish before cleaning unused drawings.": "请等待媒体同步完成，再清理未使用的绘图。",
+    "No unused Plus drawings found.": "没有找到未使用的 Plus 绘图。",
+    "Move {count} unused Plus drawings ({size} MiB) to Anki's media trash?": "要把 {count} 个未使用的 Plus 绘图（{size} MiB）移入 Anki 媒体回收站吗？",
+    "Moved {count} unused Plus drawings to media trash.": "已把 {count} 个未使用的 Plus 绘图移入媒体回收站。",
     "Use hardware acceleration for the blackboard": "启用画板硬件加速",
     "Reuse the drawn ink during panning and zooming. Anki uses the GPU when available. Turn this off to return to standard canvas rendering.":
         "平移和缩放时复用已绘制的笔迹，系统支持时使用 GPU。关闭可恢复普通画布绘制。",

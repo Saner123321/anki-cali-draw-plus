@@ -5,6 +5,19 @@ window.CaliPlusScene=(function(){
 
   class SvgPaths {
     constructor(){this.elements=[]}
+    drawStroke(D,stroke,dark){
+      this.parts=[];
+      D.drawEl(this,stroke,dark);
+      const color=this.parts.length&&this.parts[0].stroke;
+      const grouped=this.parts.length>1&&color&&this.parts.every(part=>part.stroke===color);
+      const paths=this.parts.map(part=>{
+        const ink=part.stroke?(grouped?"":` stroke="${part.stroke}"`):` fill="${part.fill}"`;
+        const width=part.stroke?` stroke-width="${part.width}"`:"";
+        const opacity=part.opacity===1?"":` opacity="${part.opacity}"`;
+        return `<path d="${part.d}"${ink}${width}${opacity}/>`;
+      }).join("");
+      this.elements.push(grouped?`<g stroke="${color}">${paths}</g>`:paths);
+    }
     beginPath(){this.path=[]}
     moveTo(x,y){this.path.push(`M${n(x)} ${n(y)}`)}
     lineTo(x,y){this.path.push(`L${n(x)} ${n(y)}`)}
@@ -21,9 +34,9 @@ window.CaliPlusScene=(function(){
                      `A${n(rx)} ${n(ry)} 0 1 0 ${n(x+rx)} ${n(y)} Z`);
     }
     stroke(){
-      this.elements.push(`<path d="${this.path.join(" ")}" stroke="${this.strokeStyle}" stroke-width="${this.lineWidth}" opacity="${this.globalAlpha}"/>`);
+      this.parts.push({d:this.path.join(""),stroke:this.strokeStyle,width:this.lineWidth,opacity:this.globalAlpha});
     }
-    fill(){this.elements.push(`<path d="${this.path.join(" ")}" fill="${this.fillStyle}" opacity="${this.globalAlpha}"/>`)}
+    fill(){this.parts.push({d:this.path.join(""),fill:this.fillStyle,opacity:this.globalAlpha})}
   }
 
   function exportBounds(D,list){
@@ -37,7 +50,7 @@ window.CaliPlusScene=(function(){
     const scale=Math.min(settings.scale,16384/Math.max(w,h));
     const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
     const ctx=new SvgPaths();
-    for(const stroke of list)D.drawEl(ctx,stroke,settings.exportDark);
+    for(const stroke of list)ctx.drawStroke(D,stroke,settings.exportDark);
     const keys=["t","c","w","p","pen","hl","closed","ps"];
     const strokes=list.map(stroke=>{
       const model={};

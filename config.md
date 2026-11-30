@@ -10,7 +10,7 @@ Advanced keys (for hand-editing `config.json`):
 - `save_to_card.image_html` – HTML for a new drawing. Include one `<img src="{filename}">`. `{width}` is the display width in pixels. Updating an existing drawing preserves its image attributes and surrounding HTML.
 - The default image markup lets tall drawings scroll vertically at their fitted width. Desktop Preview and Review apply the same behavior to older Plus drawings.
 - `persistence` – `clear_on_next`, `per_card` or `keep`.
-- `placement` – `beside`, `overlay` or `remember`.
+- `placement` – `right_half` (default), `beside`, `overlay` or `remember`.
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.
 - `board_paper` – `plain` or `ruled`. Saved and copied drawings use the export background setting.
 - `hardware_acceleration` – defaults to `true`. Use WebGL ink tiles when available, with cached Canvas2D as a fallback. Applies to the blackboard.

@@ -17,6 +17,9 @@ _get_cursor.restype = BOOL
 _monitor_from_point = _user32.MonitorFromPoint
 _monitor_from_point.argtypes = (POINT, DWORD)
 _monitor_from_point.restype = HANDLE
+_monitor_from_window = _user32.MonitorFromWindow
+_monitor_from_window.argtypes = (HWND, DWORD)
+_monitor_from_window.restype = HANDLE
 _get_monitor_info = _user32.GetMonitorInfoW
 _get_monitor_info.argtypes = (HANDLE, POINTER(_MonitorInfo))
 _get_monitor_info.restype = BOOL
@@ -56,8 +59,20 @@ def _cursor_position() -> POINT | None:
 
 def monitor_info(point: POINT) -> _MonitorInfo | None:
     monitor = _monitor_from_point(point, _MONITOR_DEFAULTTONULL)
+    return _monitor_info(monitor)
+
+
+def _monitor_info(monitor) -> _MonitorInfo | None:
     info = _MonitorInfo(size=sizeof(_MonitorInfo))
     return info if monitor and _get_monitor_info(monitor, byref(info)) else None
+
+
+def right_half(hwnd: int) -> Bounds | None:
+    info = _monitor_info(_monitor_from_window(hwnd, 2))  # MONITOR_DEFAULTTONEAREST
+    if info is None:
+        return None
+    work = info.work
+    return (work.left + work.right) // 2, work.top, work.right, work.bottom
 
 
 def current_target(previous: SnapTarget | None = None) -> SnapTarget | None:

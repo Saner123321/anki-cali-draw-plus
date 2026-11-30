@@ -12,6 +12,7 @@ import json
 from typing import Optional
 
 from aqt import gui_hooks, mw
+from aqt.operations import QueryOp
 from aqt.qt import QAction, QInputDialog, QKeySequence, QShortcut, Qt, QWidget
 from aqt.utils import tooltip
 
@@ -20,6 +21,7 @@ from .blackboard import BlackboardWindow, get_config
 from .drawing_clipboard import editor_copy_action, editor_paste_mime
 from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
 from .i18n import tr
+from .media_cleanup import cleanup_menu, cleanup_previous_session
 from .settings import SettingsDialog
 from .updater import check_for_updates
 
@@ -114,13 +116,19 @@ def edit_from_editor(editor) -> None:
             if not ok:
                 return
             ref = refs[labels.index(chosen)]
-        try:
-            scene = read_scene(col, ref.filename)
-        except ValueError as exc:
-            tooltip(tr(str(exc)), parent=editor.widget)
-            return
-        if mw.col is col and editor.note is note:
-            _show_editor_board(editor, note, ref.field, ref, scene)
+        def still_open():
+            return mw.col is col and editor.note is note and getattr(editor, "web", None) is not None
+
+        def loaded(scene):
+            if scene is not None and still_open() and ref in drawing_refs(ref.field, note[ref.field]):
+                _show_editor_board(editor, note, ref.field, ref, scene)
+
+        def failed(exc):
+            if still_open():
+                tooltip(tr(str(exc)), parent=editor.widget)
+
+        QueryOp(parent=mw, op=lambda current: read_scene(current, ref.filename) if current is col else None,
+                success=loaded).failure(failed).run_in_background()
 
     editor.call_after_note_saved(open_drawing)
 
@@ -332,6 +340,7 @@ def _setup() -> None:
         ("Blackboard", toggle_board),
         ("Annotate on card", toggle_annotation),
         ("Toggle zen mode (hide all tools)", toggle_zen),
+        ("Clean unused Plus drawings…", cleanup_menu),
     ):
         _menu_actions[label] = action = menu.addAction(tr(label))
         action.triggered.connect(callback)
@@ -368,6 +377,7 @@ def _setup() -> None:
     gui_hooks.webview_did_receive_js_message.append(_overlay.on_js_message)
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.profile_will_close.append(_on_profile_close)
+    gui_hooks.profile_did_open.append(cleanup_previous_session)
     if hasattr(gui_hooks, "theme_did_change"):  # newer Anki builds
         gui_hooks.theme_did_change.append(_on_theme_change)
 

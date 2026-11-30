@@ -21,7 +21,7 @@ Thanks to the original author for developing and sharing the add-on. [Original a
 3. To edit a saved drawing, click the toolbar icon labeled **Reopen a saved drawing**. If the note has multiple drawings, choose one by its field and position. Click **Update drawing** to save it in place.
 4. Under **Tools → Anki-Cali Draw Plus → Settings… → Drawing**, choose a crosshair, dot, hollow circle, or hidden cursor. You can also adjust cursor size and pressure sensitivity. On a touchscreen without a stylus, choose **Draw with a finger**.
 
-The blackboard title bar has controls for settings, minimize, maximize or restore, and close. Use the same toolbar button to restore a minimized blackboard and keep drawing. Settings opens above the blackboard. By default, the blackboard opens beside the Add or Edit window that launched it. When space is limited, it overlaps one side.
+The blackboard title bar has controls for settings, minimize, maximize or restore, and close. Use the same toolbar button to restore a minimized blackboard and keep drawing. Settings opens above the blackboard. The blackboard opens by default on the right half of the screen containing the window that launched it. Change this under **Settings → Blackboard → Opens**.
 
 On Windows, drag the blackboard by its title bar to the left or right screen edge and release to fill half the screen. Drag it away to restore its previous size. Under **Settings → Blackboard → Background pattern**, choose **Plain** or **Ruled**. The ruling pans and zooms with the canvas. Saved and copied drawings use the export background setting.
 
@@ -47,7 +47,9 @@ While reviewing, use `Ctrl+Alt+Shift+E` to open the blackboard or `Ctrl+Alt+Shif
 
 A note field references an SVG in Anki media through a standard `<img>` tag. The original Canvas drawing routines generate the SVG paths. Versioned JSON inside the file stores world coordinates, raw and smoothed stylus pressure, color, width, and stroke type. The desktop editor reads this JSON to restore editable strokes. Other clients can display the SVG as an ordinary image without the drawing add-on.
 
-Each revision is written through Anki's media API under a content-based filename. Saving an edit replaces the selected image's `src` and preserves its width and other attributes. Copies elsewhere can continue to reference the previous revision. Anki's **Check Media** lists old files when no notes reference them. To open a drawing whose media is missing, sync or restore its SVG first. PNG drawings from older versions remain viewable as images.
+Since 0.1.12, saving uses losslessly compressed stroke data and more compact SVG paths. Existing SVGs open normally and use the new format on their next save. Keep desktop editing installations on 0.1.12 or later. Mobile clients can still display the SVG directly.
+
+Each revision is written through Anki's media API under a content-based filename. Saving an edit replaces the selected reference, and copies elsewhere can still use the previous revision. After restart, Plus checks replaced files and moves unreferenced drawings to Anki's media trash. Use **Tools → Clean unused Plus drawings…** to check older files. To open a drawing whose media is missing, sync or restore its SVG first. PNG drawings from older versions remain viewable as images.
 
 The editor supports Plus SVGs up to 24 MiB. Saving a selection can create a separate drawing. When editing an existing drawing, **Update drawing** saves the whole canvas.
 

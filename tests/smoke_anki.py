@@ -93,7 +93,7 @@ def clipboard_roundtrip(mw, board, editor):
 
     from aqt.qt import QMenu, QMimeData, QUrl
     from anki_cali_draw_plus import drawing_clipboard as clip
-    from anki_cali_draw_plus.drawing_media import drawing_refs, load_clipboard_svg, read_scene
+    from anki_cali_draw_plus.drawing_media import compact_svg, drawing_refs, load_clipboard_svg, read_scene
 
     # Two differently styled strokes including both versions of the stylus pressure.
     strokes = [
@@ -157,7 +157,7 @@ def clipboard_roundtrip(mw, board, editor):
         assert [a.text() for a in menu.actions()] == ["Copy editable drawing"]
         menu.actions()[0].trigger()
         copied = until(clipboard.mimeData, "saved editor SVG copied through context menu")
-        assert copied.hasImage() and bytes(copied.data(clip.DRAWING_MIME)) == svg
+        assert copied.hasImage() and bytes(copied.data(clip.DRAWING_MIME)) == compact_svg(svg)
 
         # Also support a selection copied from a rich-text field with a media URL.
         field_copy = QMimeData()
@@ -442,6 +442,10 @@ def frame_cursor_and_snap(board):
 def add_mode(mw, addon):
     from anki_cali_draw_plus.drawing_media import drawing_refs
 
+    addons = mw.addonManager
+    cfg = addons.getConfig("anki_cali_draw_plus")
+    assert addons.addonConfigDefaults("anki_cali_draw_plus")["placement"] == "right_half"
+    addons.writeConfig("anki_cali_draw_plus", {**cfg, "placement": "beside"})
     dialog = aqt.dialogs.open("AddCards", mw)
     editor = dialog.editor
     area = dialog.screen().availableGeometry()
@@ -470,6 +474,18 @@ def add_mode(mw, addon):
         mw.setWindowState(main_state)
     js(board.web, "ankiBridge.load('[{\"t\":\"pen\",\"c\":\"auto\",\"w\":3,\"p\":[[25,30]]}]')")
     editor_window_controls(board, editor)
+    cfg = addons.getConfig("anki_cali_draw_plus")
+    addons.writeConfig("anki_cali_draw_plus", {**cfg, "placement": "right_half"})
+    board.apply_config()
+    board.hide_panel()
+    board.show_panel()
+    if sys.platform == "win32":
+        from anki_cali_draw_plus import windows_snap
+        bounds = windows_snap.right_half(int(dialog.winId()))
+        assert bounds and windows_snap.window_bounds(int(board.winId())) == bounds
+        assert board.bar.is_snapped() and not any(strip.isVisible() for strip in board._resize_strips)
+    addons.writeConfig("anki_cali_draw_plus", cfg)
+    board.apply_config()
     board.hide_panel()
     dialog.move(area.left() + 30, dialog.y())
     editor.currentField = 1
@@ -496,7 +512,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.10"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.11"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -607,6 +623,44 @@ def tall_drawing_in_preview_and_review(mw):
     reviewer._showAnswer()
     until(lambda: js(reviewer.web, "document.getElementById('qa').innerText.includes('Tall drawing test')"), "answer rendered")
     verify(reviewer.web)
+
+
+def media_cleanup(mw, note):
+    from anki_cali_draw_plus.drawing_media import media_name
+    from anki_cali_draw_plus.media_cleanup import cleanup_previous_session, find_unused, queue_media_check, trash_unused
+
+    col = mw.col
+    folder = Path(col.media.dir())
+
+    def asset(label):
+        content = f'<svg xmlns="http://www.w3.org/2000/svg"><desc>{label}-{time.time_ns()}</desc></svg>'.encode()
+        return col.media.write_data(media_name(content), content)
+
+    obsolete, callback, in_template, in_note_link = (asset(label) for label in ("old", "queued", "template", "link"))
+    foreign = col.media.write_data("not-from-plus.svg", b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+    notetype = col.models.get(note.mid)
+    css = notetype["css"]
+    notetype["css"] += f'\n.card {{ background-image: url("{in_template}"); }}'
+    col.models.update_dict(notetype)
+    back = note["Back"]
+    note["Back"] += f'<a href="{in_note_link}">drawing reference</a>'
+    col.update_note(note)
+    try:
+        sample = {obsolete, callback, in_template, in_note_link, foreign}
+        assert find_unused(col, sample) == {obsolete, callback}
+        assert trash_unused(col, sample - {callback}) == 1
+        assert not (folder / obsolete).exists() and all((folder / name).exists() for name in sample - {obsolete})
+        col.media.restore_trash()
+        assert (folder / obsolete).exists()
+        queue_media_check(callback, in_template, in_note_link)
+        cleanup_previous_session()
+        until(lambda: not (folder / callback).exists(), "obsolete drawing moved to media trash")
+        assert (folder / in_template).exists() and (folder / in_note_link).exists()
+    finally:
+        note["Back"] = back
+        col.update_note(note)
+        notetype["css"] = css
+        col.models.update_dict(notetype)
 
 
 def run():
@@ -732,6 +786,7 @@ def run():
             add_mode(mw, add_on)
             review_tools(mw, add_on, actual)
             tall_drawing_in_preview_and_review(mw)
+            media_cleanup(mw, col.get_note(note.id))
             fixture.write_text(json.dumps({**original, "updated": changed.filename}))
         else:
             github_update(mw, add_on)

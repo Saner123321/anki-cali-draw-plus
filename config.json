@@ -2,7 +2,7 @@
   "shortcut": "Ctrl+Alt+Shift+E",
   "annotate_shortcut": "Ctrl+Alt+Shift+D",
   "zen_shortcut": "Alt+Shift+Z",
-  "placement": "beside",
+  "placement": "right_half",
   "width": 620,
   "board_opacity": 0.4,
   "board_paper": "plain",

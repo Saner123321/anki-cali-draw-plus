@@ -5,6 +5,7 @@ window.CaliPlusGpuTiles = (function () {
   const GUTTER = 2;
   const SIZE = TILE + 2 * GUTTER;
   const CACHE_TILES = 36;
+  const RASTER_BUDGET_MS = 8;
 
   function makeProgram(gl) {
     const program = gl.createProgram();
@@ -68,9 +69,12 @@ window.CaliPlusGpuTiles = (function () {
     const box = gl.getUniformLocation(program, "u_box");
 
     const tiles = new Map();
-    let scene = null, dark = false, skipped = null, rasterScale = 0;
+    let scene = null, dark = false, skipped = null, rasterScale = 0, pendingFrame = 0;
 
     function clear() {
+      if (pendingFrame) cancelAnimationFrame(pendingFrame);
+      pendingFrame = 0;
+      delete canvas.dataset.rasterPending;
       for (const tile of tiles.values()) {
         if (tile.texture) gl.deleteTexture(tile.texture);
       }
@@ -95,10 +99,7 @@ window.CaliPlusGpuTiles = (function () {
       let tile = tiles.get(key);
       if (tile) tiles.delete(key);
       else {
-        tile = {x: column * TILE, y: row * TILE, ctx: null, texture: null, dirty: false};
-        for (const stroke of scene) {
-          if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) paint(tile, stroke);
-        }
+        tile = {x: column * TILE, y: row * TILE, ctx: null, texture: null, dirty: false, next: 0};
       }
       tiles.set(key, tile);
       return tile;
@@ -127,8 +128,12 @@ window.CaliPlusGpuTiles = (function () {
     }
     function append(strokes, stroke) {
       if (scene !== null && !skipped && rasterScale) {
+        for (const tile of tiles.values()) {
+          if (tile.next < scene.length) continue;
+          if (touches(tile, stroke)) paint(tile, stroke);
+          tile.next = strokes.length;
+        }
         scene = strokes;
-        for (const tile of tiles.values()) if (touches(tile, stroke)) paint(tile, stroke);
       }
     }
     function render(strokes, nextDark, skip, view, dpr, exact) {
@@ -136,6 +141,8 @@ window.CaliPlusGpuTiles = (function () {
       const ratio = scale / rasterScale;
       const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .8 || ratio > 1.55;
       if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale) clear();
+      if (pendingFrame) cancelAnimationFrame(pendingFrame);
+      pendingFrame = 0;
       if (replaceScale) rasterScale = scale;
       scene = strokes;
       dark = nextDark;
@@ -148,9 +155,19 @@ window.CaliPlusGpuTiles = (function () {
       const top = Math.floor(-y / step), bottom = Math.ceil((h - y) / step);
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT);
+      const deadline = performance.now() + RASTER_BUDGET_MS;
+      let pending = false;
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
           const tile = lookup(column, row);
+          while (tile.next < scene.length && performance.now() < deadline) {
+            const stroke = scene[tile.next++];
+            if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) paint(tile, stroke);
+          }
+          if (tile.next < scene.length) {
+            pending = true;
+            continue;
+          }
           if (!tile.ctx || !bindTile(tile)) continue;
           gl.uniform4f(box, 2 * (x + tile.x * factor) / w - 1, 1 - 2 * (y + tile.y * factor) / h,
             2 * step / w, -2 * step / h);
@@ -162,6 +179,16 @@ window.CaliPlusGpuTiles = (function () {
         if (tiles.size <= limit) break;
         if (tile.texture) gl.deleteTexture(tile.texture);
         tiles.delete(key);
+      }
+      if (pending) {
+        canvas.dataset.rasterPending = "true";
+        pendingFrame = requestAnimationFrame(() => {
+          pendingFrame = 0;
+          try { render(strokes, nextDark, skip, view, dpr, false); }
+          catch (_) { onLost(); }
+        });
+      } else {
+        delete canvas.dataset.rasterPending;
       }
       return scale === rasterScale;
     }

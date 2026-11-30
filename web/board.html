@@ -162,7 +162,7 @@ addEventListener("keydown",e=>{
   if(mod&&k==="0"){e.preventDefault();D.zoomAt(innerWidth/2,innerHeight/2,1);return}
   if(mod||e.altKey)return;
   if(k==="delete"||k==="backspace"){D.delSel();return}
-  if(k==="escape"){picker.close();D.deselect();return}
+  if(k==="escape"){D.endInput();picker.close();D.deselect();return}
   if(k==="+"||k==="="){zc(1.5);return}
   if(k==="-"){zc(1/1.5);return}
   if(k==="0"){D.zoomAt(innerWidth/2,innerHeight/2,1);return}

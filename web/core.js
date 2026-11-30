@@ -592,6 +592,10 @@ function engine(o){
   configureInput();
   top.addEventListener("pointerdown",e=>{
     const pen=e.pointerType==="pen", touch=e.pointerType==="touch";
+    // Windows can miss a pen-up when focus or native capture changes.
+    // A later contact from that pen starts a new stroke and commits any tail.
+    if(owner&&pen&&owner.type==="pen"&&owner.id===e.pointerId)finish();
+    if(owner&&touch&&owner.type==="pen"&&owner.captured&&!top.hasPointerCapture(owner.id))finish();
     if(touch&&(owner||performance.now()-lastPen<120)){e.preventDefault();return}
     if(touch&&S.touchMode!=="ink"){
       e.preventDefault();
@@ -609,6 +613,7 @@ function engine(o){
     flushView();
     owner={id:e.pointerId,type:e.pointerType};
     capture(e.pointerId);
+    owner.captured=top.hasPointerCapture(e.pointerId);
     const xy=world(e),x=xy[0],y=xy[1];
     if(!docMode&&(e.button===1||tool==="hand"||space)){drag={k:"pan",sx:e.clientX-view.x,sy:e.clientY-view.y};updateCursor();return}
     busy(true);
@@ -641,6 +646,10 @@ function engine(o){
   top.addEventListener("pointermove",e=>{
     if(e.pointerType==="touch"&&(!owner||e.pointerId!==owner.id)){moveTouch(e);return}
     if((owner&&e.pointerId!==owner.id)||touches.size)return;
+    if(owner&&e.pointerType==="pen"&&e.buttons===0&&e.pressure===0){
+      finish();
+      return;
+    }
     moveRing(e);
     if(!drag){const xy=world(e);updateCursor(xy[0],xy[1]);return}
     if(e.pointerType==="mouse"&&e.buttons===0){finish();return}   // mouse only: stylus drivers often report buttons=0 while touching
@@ -715,6 +724,9 @@ function engine(o){
   top.addEventListener("pointerleave",()=>{if(ring)ring.style.display="none"});
   top.addEventListener("contextmenu",e=>e.preventDefault());
   addEventListener("blur",()=>{space=false;resetTouches();finish();flushView();sharpenSoon()});
+  if(!docMode)document.addEventListener("visibilitychange",()=>{
+    if(document.hidden){space=false;resetTouches();finish();flushView()}
+  });
   if(docMode)addEventListener("scroll",()=>redraw(),{passive:true});
   addEventListener("resize",resize);
 

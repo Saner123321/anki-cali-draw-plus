@@ -128,6 +128,7 @@ class SettingsDialog(QDialog):
         w.setLayout(form)
         self.placement = _combo(
             [
+                ("Right half of the screen", "right_half"),
                 ("Beside the Anki window", "beside"),
                 ("Over the card (overlay)", "overlay"),
                 ("Where I left it last time", "remember"),
@@ -268,7 +269,7 @@ class SettingsDialog(QDialog):
         _select(self.persist, cfg.get("persistence", "clear_on_next"))
         self.k_board.setKeySequence(QKeySequence(cfg.get("shortcut", "Ctrl+Alt+Shift+E")))
         self.k_annot.setKeySequence(QKeySequence(cfg.get("annotate_shortcut", "Ctrl+Alt+Shift+D")))
-        _select(self.placement, cfg.get("placement", "beside"))
+        _select(self.placement, cfg.get("placement", "right_half"))
         _select(self.paper, cfg.get("board_paper", "plain"))
         self.acceleration.setChecked(bool(cfg.get("hardware_acceleration", True)))
         self.width_px.setValue(int(cfg.get("width", 620)))

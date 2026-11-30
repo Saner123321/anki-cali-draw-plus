@@ -9,6 +9,11 @@
   const initialAcceleration = base.dataset.renderer !== "canvas2d";
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
   const check = (ok, message) => { if (!ok) throw new Error(message); };
+  async function settled() {
+    await frame();
+    for (let i = 0; gpu.dataset.rasterPending && i < 240; i++) await frame();
+    check(!gpu.dataset.rasterPending, "visible ink tiles never finished rasterizing");
+  }
   const prototype = CanvasRenderingContext2D.prototype;
   const originalStroke = prototype.stroke;
   let renderer, hardware, gl, originalDraw, gpuDraws = 0;
@@ -28,7 +33,7 @@
 
     async function pan(accelerated) {
       ankiBridge.configure({hardwareAcceleration: accelerated});
-      await frame();
+      await settled();
       calls = 0;
       const started = performance.now();
       for (let i = 0; i < 12; i++) {
@@ -56,7 +61,9 @@
       return frame();
     }
     await moveFar(580);
+    await settled();
     await moveFar(-580);
+    await settled();
     calls = 0;
     await moveFar(580);
     await moveFar(-580);
@@ -68,6 +75,7 @@
     check(calls === 0, "offscreen strokes were rasterized");
     ankiBridge.nudge(-20000);
     if (!hardware) check(calls > 0, "new backing surface lost visible strokes");
+    await settled();
 
     function setZoom(value) {
       slider.value = value;
@@ -77,6 +85,7 @@
     setZoom(+originalZoom + Math.log(1.2));
     check(calls === 0 && (hardware || new DOMMatrix(getComputedStyle(base).transform).a > 1.1), "zoom did not reuse the layer");
     await new Promise(resolve => setTimeout(resolve, 220));
+    await settled();
     check(calls > 0 && new DOMMatrix(getComputedStyle(base).transform).a === 1, "zoom did not sharpen at rest");
     setZoom(originalZoom);
 
@@ -93,8 +102,13 @@
     }
     const liveCalls = calls;
     check(liveCalls >= 180 && liveCalls <= 210, "long pen previews redrew finalized segments");
-    top.dispatchEvent(new PointerEvent("pointerup", point));
-    check(JSON.parse(ankiBridge.dump())[0].p.length === 181, "pen samples changed");
+    check(document.body.classList.contains("writing"), "writing did not hide the tools");
+    // A hover event reaches the canvas even when the pen's release was missed.
+    top.dispatchEvent(new PointerEvent("pointermove", {...point, buttons: 0, pressure: 0}));
+    const endScene = JSON.parse(ankiBridge.dump());
+    check(endScene[0].p.length === 181, "pen samples changed after recovering a missed release");
+    await new Promise(resolve => setTimeout(resolve, 280));
+    check(!document.body.classList.contains("writing"), "toolbar stayed hidden after a missed pen release");
 
     function inkAt(x, y) {
       if (hardware && base.dataset.renderer === "webgl") {
@@ -117,6 +131,18 @@
         check(inkAt(seam - pixel, point.clientY) > 0 && inkAt(seam, point.clientY) > 0,
           "stroke was interrupted at the tile boundary");
       }
+      const large = Array.from({length: 1126}, (_, i) => ({...scene[i % scene.length],
+        p: scene[i % scene.length].p.map(([x, y, ...pressure]) => [x, y + Math.floor(i / 240) * 44, ...pressure])}));
+      ankiBridge.load(JSON.stringify(large));
+      if (gpu.dataset.rasterPending) {
+        top.dispatchEvent(new WheelEvent("wheel", {deltaX: 8, cancelable: true}));
+        await frame();
+        top.dispatchEvent(new WheelEvent("wheel", {deltaX: -8, cancelable: true}));
+      }
+      await settled();
+      check(JSON.parse(ankiBridge.dump()).length === large.length, "partial rasterization changed the underlying scene");
+      ankiBridge.load(JSON.stringify(endScene));
+      await settled();
       const loss = gl.getExtension("WEBGL_lose_context");
       if (loss) {
         await new Promise(resolve => {

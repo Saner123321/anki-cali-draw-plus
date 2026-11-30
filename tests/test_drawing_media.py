@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from drawing_media import drawing_refs, load_clipboard_svg, load_scene, media_name
+from drawing_media import compact_svg, drawing_refs, load_clipboard_svg, load_scene, media_name
 
 
 def svg(model):
@@ -23,6 +23,20 @@ class DrawingMediaTest(unittest.TestCase):
                      svg({"version": 1, "strokes": [{"t": "pen", "c": "auto", "w": 3, "p": [[0, 0, .1, 2]]}]})):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 load_scene(data)
+
+    def test_lossless_svg_compaction(self):
+        stroke = {"t": "pen", "c": "auto", "w": 2, "p": [[-1.23456789012345, 65.43210987654321, .2, .6]] * 100}
+        markup = svg({"version": 1, "strokes": [stroke]}).replace(b'<svg ', b'<svg width="80" height="60" ')
+        visual = b'<g fill="none"><g stroke="#222"><path d="M0 0Q5 5 10 10" stroke-width="1.25"/></g></g></svg>'
+        markup = markup.replace(b'</svg>', visual)
+        compact = compact_svg(markup)
+        self.assertIn(b'data-encoding="zlib-base64"', compact)
+        self.assertLess(len(compact), len(markup) / 2)
+        self.assertTrue(compact.endswith(visual))
+        self.assertEqual(json.loads(load_clipboard_svg(compact)[1]), [stroke])
+        self.assertEqual(compact_svg(compact), compact)
+        with self.assertRaises(ValueError):
+            load_scene(compact.replace(b'zlib-base64">', b'zlib-base64">#', 1))
 
     def test_clipboard_accepts_only_standalone_plus_svg(self):
         data = (b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60" viewBox="-5 -6 80 60">'

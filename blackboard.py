@@ -48,8 +48,9 @@ from aqt.utils import askUser, restoreGeom, saveGeom, tooltip
 from aqt.webview import AnkiWebView
 
 from .drawing_clipboard import copy_drawing, paste_strokes
-from .drawing_media import DEFAULT_IMAGE_HTML, MAX_SVG_BYTES, DrawingRef, drawing_refs, load_scene, media_name
+from .drawing_media import DEFAULT_IMAGE_HTML, MAX_SVG_BYTES, DrawingRef, compact_svg, drawing_refs, media_name
 from .i18n import tr, web_strings
+from .media_cleanup import queue_media_check
 
 if sys.platform == "win32":
     from . import windows_snap
@@ -61,6 +62,7 @@ else:
 
 ADDON = mw.addonManager.addonFromModule(__name__)
 GEOM_KEY = "caliDrawPlusBoard"
+DEFAULT_PLACEMENT = "right_half"
 EDGE = 5  # px of frame around the web view that acts as the resize border
 
 PALETTE = {
@@ -303,6 +305,11 @@ class DragBar(QWidget):
         if windows_snap.window_bounds(hwnd) != self._snapped and not windows_snap.set_bounds(hwnd, self._snapped):
             self.clear_snap()
 
+    def snap_to(self, bounds, normal_size=None) -> None:
+        self._unsnapped_size = normal_size or self.board.size()
+        self._snapped = bounds
+        self.restore_snap()
+
     def mouseMoveEvent(self, ev) -> None:  # noqa: N802
         if self._press is None:
             return
@@ -365,9 +372,7 @@ class DragBar(QWidget):
         target = windows_snap.current_target(self._snap_target) if self._drag_offset is not None else None
         self._end_drag()
         if target is not None:
-            self._unsnapped_size = self.board.size()
-            self._snapped = target.bounds
-            self.restore_snap()
+            self.snap_to(target.bounds)
 
     def mouseDoubleClickEvent(self, ev) -> None:  # noqa: N802
         if ev.button() == Qt.MouseButton.LeftButton:
@@ -558,7 +563,7 @@ class BlackboardWindow(QWidget):
             self.bar.restore_snap()
         self._push_settings()
         self.bar.refresh_labels()
-        settings = (cfg.get("placement", "beside"), cfg.get("width", 620))
+        settings = (cfg.get("placement", DEFAULT_PLACEMENT), cfg.get("width", 620))
         if settings != self._placement_settings:
             self._placement_settings = settings
             self._placed = False
@@ -694,13 +699,15 @@ class BlackboardWindow(QWidget):
             self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         anchor_moved = (self._placement_settings[0] != "remember"
                         and self._placement_anchor != self._owner().frameGeometry())
-        if not self.isMaximized() and (not self._placed or (anchor_moved and not self.bar.is_snapped())):
+        right_open = self._placement_settings[0] == "right_half" and not self.isVisible()
+        if not self.isMaximized() and (not self._placed or right_open or (anchor_moved and not self.bar.is_snapped())):
             self._place()
             self._placed = True
         if self._target is None and self._current_cid is None and mw.reviewer.card:
             # Opened mid-card: don't let the redraw hooks treat it as a "new" card.
             self._current_cid = mw.reviewer.card.id
         self.show()
+        self.bar.restore_snap()
         self.raise_()
         self.activateWindow()
         self.web.setFocus()
@@ -801,12 +808,22 @@ class BlackboardWindow(QWidget):
     def _place(self) -> None:
         self.bar.clear_snap()
         cfg = get_config()
-        placement = cfg.get("placement", "beside")
+        placement = cfg.get("placement", DEFAULT_PLACEMENT)
         owner = self._owner()
         self._placement_anchor = owner.frameGeometry()
         screen = owner.screen() or QGuiApplication.primaryScreen()
         available = screen.availableGeometry()
         width = min(int(cfg.get("width", 620)), available.width())
+
+        if placement == "right_half":
+            if windows_snap:
+                bounds = windows_snap.right_half(int(owner.winId()))
+                if bounds is not None:
+                    self.bar.snap_to(bounds, QSize(width, min(self.height(), available.height())))
+                    return
+            half = available.width() // 2
+            self.setGeometry(available.x() + half, available.y(), available.width() - half, available.height())
+            return
 
         if placement == "remember" and mw.pm.profile.get(f"{GEOM_KEY}Geom"):
             restoreGeom(self, GEOM_KEY)
@@ -940,7 +957,6 @@ class BlackboardWindow(QWidget):
             if type(width) is not int or not 1 <= width <= 16384 or type(whole) is not bool:
                 raise ValueError("Invalid drawing size.")
             data = request["svg"].encode("utf-8")
-            load_scene(data)
             cfg = save_config()
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError) as exc:
             done(str(exc))
@@ -963,6 +979,8 @@ class BlackboardWindow(QWidget):
 
             def saved(_changes=None) -> None:
                 try:
+                    if ref and ref.filename != result[1].filename:
+                        queue_media_check(ref.filename)
                     visible_note = target.current_note() if target else None
                     if visible_note is not None and field in visible_note and visible_note[field] == old_html:
                         visible_note[field] = result[0]
@@ -977,6 +995,7 @@ class BlackboardWindow(QWidget):
             else:
                 result = write_drawing(col, note, field, data, width, cfg, ref)
                 # Add mode owns the unsaved note and persists it when Add is pressed.
+                queue_media_check(result[1].filename, ref.filename if ref else "")
                 if target:
                     target.editor.loadNote()
                 done(tr('Drawing inserted into "{field}".', field=field), result[1] if whole or ref else None)
@@ -1055,6 +1074,7 @@ def _merge(old: str, html: str, position: str) -> str:
 
 
 def write_drawing(col, note, field, data, width, cfg, ref=None) -> tuple[str, DrawingRef]:
+    data = compact_svg(data)
     filename = media_name(data)
     old = note[field]
     if ref:

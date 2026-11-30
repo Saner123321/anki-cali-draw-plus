@@ -1,10 +1,12 @@
 """The standalone SVG media format and field references used by Cali Draw Plus."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import math
 import re
+import zlib
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -17,6 +19,8 @@ DRAWING_DISPLAY_STYLE = "max-height: none"
 DEFAULT_IMAGE_HTML = f'<img src="{{filename}}" width="{{width}}" style="{DRAWING_DISPLAY_STYLE}">'
 _COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 _ATTR = re.compile(r"""\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?""")
+_PLAIN_METADATA = re.compile(rb'<metadata id="cali-draw-plus">[^<]*</metadata>')
+_COMPRESSED_ENCODING = "zlib-base64"
 
 
 def _number(value, limit: float) -> bool:
@@ -42,8 +46,17 @@ def _load_scene(root: ElementTree.Element) -> str:
         metadata = root.find(f"{SVG_NS}metadata[@id='cali-draw-plus']")
         if root.tag != SVG_NS + "svg" or metadata is None:
             raise ValueError("Missing drawing data.")
-        document = json.loads(metadata.text or "")
-    except (ValueError, RecursionError) as exc:
+        payload = metadata.text or ""
+        encoding = metadata.get("data-encoding")
+        if encoding is not None:
+            if encoding != _COMPRESSED_ENCODING:
+                raise ValueError("Unsupported drawing metadata encoding.")
+            reader = zlib.decompressobj()
+            payload = reader.decompress(base64.b64decode(payload, validate=True), MAX_SVG_BYTES + 1)
+            if len(payload) > MAX_SVG_BYTES or not reader.eof or reader.unused_data:
+                raise ValueError("Invalid compressed drawing data.")
+        document = json.loads(payload)
+    except (ValueError, RecursionError, zlib.error) as exc:
         raise ValueError("Could not read the embedded drawing data.") from exc
     if not isinstance(document, dict) or type(document.get("version")) is not int or document["version"] != 1:
         raise ValueError("Unsupported drawing format version.")
@@ -74,6 +87,23 @@ def _load_scene(root: ElementTree.Element) -> str:
     return json.dumps([{key: s[key] for key in keys if key in s} for s in strokes], separators=(",", ":"))
 
 
+def compact_svg(svg: bytes) -> bytes:
+    """Compress the editable scene and preserve the visible SVG bytes exactly."""
+    root = _svg_root(svg)
+    _load_scene(root)
+    plain = _PLAIN_METADATA.search(svg)
+    if plain is None:
+        return svg
+    metadata = root.find(f"{SVG_NS}metadata[@id='cali-draw-plus']")
+    if not metadata.text:
+        return svg
+    compressed = base64.b64encode(zlib.compress(metadata.text.encode("utf-8")))
+    replacement = b'<metadata id="cali-draw-plus" data-encoding="zlib-base64">' + compressed + b"</metadata>"
+    if len(replacement) >= plain.end() - plain.start():
+        return svg
+    return svg[:plain.start()] + replacement + svg[plain.end():]
+
+
 _SVG_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", re.ASCII)
 _SVG_PATH = re.compile(r"[MLQAZ\d.eE+\- ]+", re.ASCII)
 _SVG_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
@@ -89,7 +119,13 @@ def load_clipboard_svg(svg: bytes) -> tuple[int, str]:
     if children not in ([SVG_NS + "metadata", SVG_NS + "g"],
                         [SVG_NS + "metadata", SVG_NS + "rect", SVG_NS + "g"]):
         raise ValueError("Invalid drawing on the clipboard.")
-    if any(len(node) for node in root[:-1]) or any(node.tag != SVG_NS + "path" or len(node) for node in root[-1]):
+    def path(node):
+        return node.tag == SVG_NS + "path" and len(node) == 0
+
+    if any(len(node) for node in root[:-1]) or any(
+        not path(node) and not (node.tag == SVG_NS + "g" and len(node) and "stroke" in node.attrib and all(map(path, node)))
+        for node in root[-1]
+    ):
         raise ValueError("Invalid drawing on the clipboard.")
     for node in root.iter():
         if not node.tag.startswith(SVG_NS):
@@ -114,9 +150,9 @@ def _svg_color(color: str) -> bool:
 _CLIPBOARD_SVG_ATTRIBUTES = {
     "svg": {"width": _SVG_NUMBER.fullmatch, "height": _SVG_NUMBER.fullmatch,
             "viewBox": lambda value: len(value.split()) == 4 and all(map(_SVG_NUMBER.fullmatch, value.split()))},
-    "metadata": {"id": lambda value: value == "cali-draw-plus"},
+    "metadata": {"id": lambda value: value == "cali-draw-plus", "data-encoding": lambda value: value == _COMPRESSED_ENCODING},
     "rect": {**dict.fromkeys(("x", "y", "width", "height"), _SVG_NUMBER.fullmatch), "fill": _svg_color},
-    "g": {"fill": _svg_color, "stroke-linecap": lambda value: value == "round",
+    "g": {"fill": _svg_color, "stroke": _svg_color, "stroke-linecap": lambda value: value == "round",
           "stroke-linejoin": lambda value: value == "round"},
     "path": {"d": _SVG_PATH.fullmatch, "stroke": _svg_color, "fill": _svg_color,
              "stroke-width": _SVG_NUMBER.fullmatch, "opacity": _SVG_NUMBER.fullmatch},

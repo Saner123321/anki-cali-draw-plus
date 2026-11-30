@@ -49,7 +49,7 @@ A note field references an SVG in Anki media through a standard `<img>` tag. The
 
 Since 0.1.12, saving uses losslessly compressed stroke data and more compact SVG paths. Existing SVGs open normally and use the new format on their next save. Keep desktop editing installations on 0.1.12 or later. Mobile clients can still display the SVG directly.
 
-Each revision is written through Anki's media API under a content-based filename. Saving an edit replaces the selected reference, and copies elsewhere can still use the previous revision. After restart, Plus checks replaced files and moves unreferenced drawings to Anki's media trash. Use **Tools → Clean unused Plus drawings…** to check older files. To open a drawing whose media is missing, sync or restore its SVG first. PNG drawings from older versions remain viewable as images.
+Each revision is written through Anki's media API under a content-based filename. Saving an edit replaces the selected reference, and copies elsewhere can still use the previous revision. After restart, Plus checks replaced files and moves unreferenced drawings to Anki's media trash. Use **Tools → Anki-Cali Draw Plus → Clean unused Plus drawings…** to check older files. To open a drawing whose media is missing, sync or restore its SVG first. PNG drawings from older versions remain viewable as images.
 
 The editor supports Plus SVGs up to 24 MiB. Saving a selection can create a separate drawing. When editing an existing drawing, **Update drawing** saves the whole canvas.
 

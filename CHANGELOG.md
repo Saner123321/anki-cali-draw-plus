@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.1.13
+
+### 简体中文
+
+- 框选时把鼠标或触控笔拖至画板边缘，可自动平移并选中屏幕外的笔迹。
+- 拖动选框时可同时滚动滚轮平移画布，按住 Ctrl 或 Cmd 滚动可缩放。选框起点保持在原来的画布位置。
+
+### English
+
+- Drag a selection marquee to any edge of the blackboard to pan automatically and include offscreen ink.
+- The mouse wheel pans during a marquee drag, and Ctrl or Cmd with the wheel zooms. The selection stays anchored to its starting point on the canvas.
+
 ## v0.1.12
 
 ### 简体中文

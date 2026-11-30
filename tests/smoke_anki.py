@@ -242,6 +242,9 @@ def review_tools(mw, addon, note):
         js(board.web, whole("Copy"))
         mime = until(clipboard.mimeData, "review blackboard clipboard image")
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
+    board.web.eval((ROOT / "tests/marquee_navigation.js").read_text())
+    marquee = until(lambda: js(board.web, "window.marqueeNavigationCheck || null"), "marquee edge and wheel navigation")
+    assert marquee == "ok", marquee
     board.web.eval((ROOT / "tests/gpu_navigation.js").read_text())
     navigation = until(lambda: js(board.web, "window.gpuNavigationCheck || null"), "cached canvas navigation")
     assert "error" not in navigation, navigation
@@ -512,7 +515,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.11"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.12"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

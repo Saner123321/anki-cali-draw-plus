@@ -388,11 +388,24 @@ function engine(o){
       placeBase(x,y,scale);
     }
     if(hooks.zoom)hooks.zoom(view.z);
-    if(selBox&&showSel&&tool==="select")renderTop();
+    if((drag&&drag.k==="marquee")||(selBox&&showSel&&tool==="select"))renderTop();
     sharpenSoon();
   }
   function queueView(){
-    if(!viewFrame)viewFrame=requestAnimationFrame(()=>{viewFrame=0;renderView()});
+    if(viewFrame)return;
+    viewFrame=requestAnimationFrame(now=>{
+      viewFrame=0;
+      const edge=drag&&drag.k==="marquee"&&drag.panAt!==null;
+      if(edge){
+        const elapsed=clamp(now-drag.panAt,0,32);
+        drag.panAt=now;
+        view.x+=drag.panX*elapsed;
+        view.y+=drag.panY*elapsed;
+        updateMarqueeEnd(drag);
+      }
+      renderView();
+      if(edge)queueView();
+    });
   }
   function flushView(){
     if(!viewFrame)return;
@@ -560,6 +573,31 @@ function engine(o){
 
   /* ---- pointer input (mouse, touch, stylus) ---- */
   const world=e=>{sync();return[(e.clientX-view.x)/view.z,(e.clientY-view.y)/view.z]};
+  function updateMarqueeEnd(d,e=d){
+    d.clientX=e.clientX;
+    d.clientY=e.clientY;
+    sync();
+    const x=docMode?d.clientX:clamp(d.clientX,0,innerWidth);
+    const y=docMode?d.clientY:clamp(d.clientY,0,innerHeight);
+    d.x1=(x-view.x)/view.z;
+    d.y1=(y-view.y)/view.z;
+  }
+  function edgePan(at,extent){
+    // Ease in across the edge band, then keep a bounded speed outside the canvas.
+    const band=Math.max(1,Math.min(40,extent/3));
+    const distance=clamp((band-at)/band,0,1)-clamp((at-extent+band)/band,0,1);
+    return .9*distance*Math.abs(distance);
+  }
+  function moveMarquee(d,e){
+    updateMarqueeEnd(d,e);
+    if(docMode){renderTop();return}
+    d.panX=edgePan(d.clientX,innerWidth);
+    d.panY=edgePan(d.clientY,innerHeight);
+    if(d.panX||d.panY){
+      if(d.panAt===null)d.panAt=performance.now();
+      queueView();
+    }else{d.panAt=null;renderTop()}
+  }
   const rawPressure=e=>Number.isFinite(e.pressure)?clamp(e.pressure,0,1):.5;
   const busy=b=>{if(hooks.busy)hooks.busy(b)};
   const capture=id=>{try{top.setPointerCapture(id)}catch(_){}};
@@ -639,7 +677,8 @@ function engine(o){
       if(e.shiftKey&&sel.has(found.id)){sel.delete(found.id);updateSel();return}
       if(e.shiftKey)sel.add(found.id);else if(!sel.has(found.id))sel=new Set([found.id]);
     }else if(!inBox){
-      drag={k:"marquee",x0:x,y0:y,x1:x,y1:y,add:e.shiftKey,base:e.shiftKey?new Set(sel):new Set()};
+      drag={k:"marquee",x0:x,y0:y,x1:x,y1:y,clientX:e.clientX,clientY:e.clientY,panAt:null,
+        base:e.shiftKey?new Set(sel):new Set()};
       if(!e.shiftKey)sel=new Set();updateSel();return}
     updateSel();drag={k:"move",x0:x,y0:y,dx:0,dy:0};redraw(sel);updateCursor();
   }
@@ -655,6 +694,7 @@ function engine(o){
     if(e.pointerType==="mouse"&&e.buttons===0){finish();return}   // mouse only: stylus drivers often report buttons=0 while touching
     const d=drag;
     if(d.k==="pan"){view.x=e.clientX-d.sx;view.y=e.clientY-d.sy;navigate();return}
+    if(d.k==="marquee"){moveMarquee(d,e);return}
     const xy=world(e),x=xy[0],y=xy[1];
     if(d.k==="erase"){erase(x,y);return}
     if(d.k==="draw"){
@@ -663,7 +703,6 @@ function engine(o){
         if(d.el.t==="pen"){const last=d.el.p[d.el.p.length-1],raw=rawPressure(q),pr=raw||.5,sm=last[2]===undefined?pr:last[2]*.55+pr*.45;d.el.p.push([w[0],w[1],sm,raw])}
         else d.el.p[1]=[w[0],w[1]]}
     }else if(d.k==="move"){d.dx=x-d.x0;d.dy=y-d.y0}
-    else if(d.k==="marquee"){d.x1=x;d.y1=y}
     else if(d.k==="xform"){
       if(d.m==="rot"){let th=Math.atan2(y-d.cy,x-d.cx)-d.a0;if(e.shiftKey)th=Math.round(th/(Math.PI/12))*(Math.PI/12);d.T={k:"r",cx:d.cx,cy:d.cy,th:th}}
       else{
@@ -710,6 +749,7 @@ function engine(o){
       for(const e of els)if(samplePts(e).some(q=>q[0]>=x0&&q[0]<=x1&&q[1]>=y0&&q[1]<=y1))s.add(e.id);
       sel=s}
     updateSel();updateCursor();
+    if(d.k==="marquee")flushView();
     sharpenSoon();
   }
   function endPointer(e){
@@ -718,7 +758,10 @@ function engine(o){
       flushView();
       sharpenSoon();
     }
-    if(owner&&e.pointerId===owner.id)finish();
+    if(owner&&e.pointerId===owner.id){
+      if(e.type==="pointerup"&&drag&&drag.k==="marquee")updateMarqueeEnd(drag,e);
+      finish();
+    }
   }
   ["pointerup","pointercancel","lostpointercapture"].forEach(n=>top.addEventListener(n,endPointer));
   top.addEventListener("pointerleave",()=>{if(ring)ring.style.display="none"});
@@ -734,6 +777,7 @@ function engine(o){
   function zoomAt(cx,cy,nz,queued=false){
     nz=clamp(nz,ZMIN,ZMAX);
     view.x=cx-(cx-view.x)*nz/view.z;view.y=cy-(cy-view.y)*nz/view.z;view.z=nz;
+    if(drag&&drag.k==="marquee")updateMarqueeEnd(drag);
     if(queued)navigate();
     else renderView();
   }
@@ -742,12 +786,19 @@ function engine(o){
     if(!list.length){view.x=0;view.y=0;view.z=1;redraw();return}
     const b=bounds(list),w=b[2]-b[0],h=b[3]-b[1],z=clamp(Math.min(innerWidth/w,innerHeight/h)*.85,ZMIN,ZMAX);
     view.z=z;view.x=innerWidth/2-(b[0]+w/2)*z;view.y=innerHeight/2-(b[1]+h/2)*z;redraw()}
-  if(!docMode)top.addEventListener("wheel",e=>{
+  // A wheel event can target a toolbar even when the canvas has pointer capture.
+  if(!docMode)addEventListener("wheel",e=>{
+    const marquee=drag&&drag.k==="marquee";
+    if(e.target!==top&&!marquee)return;
     e.preventDefault();
-    if(owner||touches.size)return;
+    if((owner&&!marquee)||touches.size)return;
     if(e.ctrlKey||e.metaKey)zoomAt(e.clientX,e.clientY,view.z*Math.exp(-e.deltaY*(e.deltaMode?.05:.0025)),true);
-    else{view.x-=e.deltaX;view.y-=e.deltaY;navigate()}
-  },{passive:false});
+    else{
+      view.x-=e.deltaX;view.y-=e.deltaY;
+      if(marquee)updateMarqueeEnd(drag);
+      navigate();
+    }
+  },{passive:false,capture:true});
 
   /* ---- public API ---- */
   function paste(groups){

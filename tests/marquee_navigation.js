@@ -80,6 +80,21 @@
       check(wheel.defaultPrevented && moved, "wheel pan or Ctrl-wheel zoom did not apply during selection");
       checkSelection(`wheel scrolling lost selected ink with acceleration ${enabled}`);
     }
+
+    reset();
+    key("p");
+    const at = [innerWidth / 2, innerHeight / 2];
+    pointer("down", at, "pen");
+    top.dispatchEvent(new WheelEvent("wheel", {deltaY: -120, ctrlKey: true, clientX: 20, clientY: 20, cancelable: true}));
+    await frame();
+    const scale = ctx.getTransform().a / devicePixelRatio;
+    check(scale > 1, "the active pen blocked zoom");
+    pointer("move", [at[0] + 30, at[1]], "pen");
+    pointer("up", [at[0] + 30, at[1]], "pen");
+    const [stroke] = JSON.parse(ankiBridge.dump());
+    const dx = stroke.p[1][0] - stroke.p[0][0];
+    check(stroke.p.length === 2 && Math.abs(dx - 30 / scale) < .01 && Math.abs(stroke.p[1][1] - stroke.p[0][1]) < .01,
+      "zoom changed the active pen's anchor or recorded extra ink");
     window.marqueeNavigationCheck = "ok";
   } catch (error) {
     window.marqueeNavigationCheck = error.message;

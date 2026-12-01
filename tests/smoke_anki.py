@@ -193,6 +193,38 @@ def real_editor(col, note):
     return browser
 
 
+def native_wheel_zoom(board):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from aqt.qt import QApplication, QPoint, QPointF, Qt, QWheelEvent
+
+    web = board.web
+    target = web.focusProxy()
+    assert target is not None
+    zoom = "Number(document.getElementById('zlabel').textContent.replace('×', ''))"
+    assert js(web, zoom) == 1
+    x, y = js(web, """(() => {
+        const r = document.getElementById('zslider').getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+    })()""")
+    local = QPoint(int(x), int(y))
+
+    def wheel(delta):
+        event = QWheelEvent(QPointF(local), QPointF(target.mapToGlobal(local)), QPoint(), QPoint(0, delta),
+                            Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+                            Qt.ScrollPhase.NoScrollPhase, False)
+        # Set the modifier Anki reads separately from the event, without pressing a desktop key.
+        with patch("aqt.utils.KeyboardModifiersPressed", return_value=SimpleNamespace(control=True)):
+            QApplication.sendEvent(target, event)
+
+    wheel(120)
+    until(lambda: js(web, zoom) > 1, "native Ctrl+wheel zoom over the toolbar")
+    assert web.zoomFactor() == 1, "wheel zoomed the web page instead of the canvas"
+    wheel(-120)
+    until(lambda: js(web, zoom) == 1, "native Ctrl+wheel zoom back out")
+
+
 def review_tools(mw, addon, note):
     from unittest.mock import patch
 
@@ -242,6 +274,7 @@ def review_tools(mw, addon, note):
         js(board.web, whole("Copy"))
         mime = until(clipboard.mimeData, "review blackboard clipboard image")
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
+    native_wheel_zoom(board)
     board.web.eval((ROOT / "tests/marquee_navigation.js").read_text())
     marquee = until(lambda: js(board.web, "window.marqueeNavigationCheck || null"), "marquee edge and wheel navigation")
     assert marquee == "ok", marquee
@@ -515,7 +548,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.12"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.13"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

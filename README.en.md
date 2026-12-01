@@ -27,7 +27,7 @@ On Windows, drag the blackboard by its title bar to the left or right screen edg
 
 **Use hardware acceleration for the blackboard** is enabled by default under **Settings → Blackboard**. On devices that support WebGL, the blackboard reuses the drawn ink as GPU textures while panning and zooming. It falls back to Canvas when WebGL is unavailable. Uncheck the option to restore standard canvas rendering.
 
-While dragging a selection marquee, hold the pointer at a blackboard edge to pan and include offscreen ink. You can also use the wheel to pan, or hold Ctrl (Cmd on Mac) and scroll to zoom.
+Use **Ctrl+wheel** (**Cmd+wheel** on Mac) or pinch to zoom at any time on the blackboard. The wheel pans the canvas on its own. While dragging a selection marquee, you can also hold the pointer at an edge to pan and include offscreen ink.
 
 Under **Settings → General → Interface language**, choose **Follow Anki**, **English**, or **简体中文**. By default, Plus uses Simplified Chinese when Anki is set to Chinese and English otherwise. Saving applies the language to open blackboards and preserves their drawings.
 

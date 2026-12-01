@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.1.14
+
+### 简体中文
+
+- 修复 Windows 上 Anki 拦截 Ctrl + 滚轮的问题。现在所有画板工具都可用 Ctrl + 滚轮缩放，工具栏上和拖动选框时也有效。它与双指捏合使用相同的画布缩放范围。
+
+### English
+
+- Fix Anki swallowing Ctrl+wheel on Windows. Zoom with Ctrl+wheel (Cmd+wheel on macOS) with any blackboard tool, over its toolbars, and while dragging a marquee. Wheel and pinch gestures share the same canvas zoom range.
+
 ## v0.1.13
 
 ### 简体中文

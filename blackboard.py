@@ -470,8 +470,8 @@ class BlackboardWindow(QWidget):
         self.resize(int(get_config().get("width", 620)), 640)
 
         self.web = AnkiWebView(parent=self, title="calidraw")
-        if hasattr(self.web, "disable_zoom"):  # keep Ctrl+wheel for the canvas zoom
-            self.web.disable_zoom()
+        # The canvas consumes Ctrl+wheel in JavaScript. Anki's disable_zoom()
+        # would swallow the native event before it reaches the canvas.
         self.web.set_bridge_command(self._on_bridge_cmd, self)
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)

@@ -21,7 +21,7 @@ from .blackboard import BlackboardWindow, get_config
 from .drawing_clipboard import editor_copy_action, editor_paste_mime
 from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
 from .i18n import tr
-from .media_cleanup import cleanup_menu, cleanup_previous_session
+from .media_cleanup import cleanup_after_media_sync, cleanup_menu, cleanup_previous_session
 from .settings import SettingsDialog
 from .updater import check_for_updates
 
@@ -378,6 +378,7 @@ def _setup() -> None:
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.profile_will_close.append(_on_profile_close)
     gui_hooks.profile_did_open.append(cleanup_previous_session)
+    gui_hooks.media_sync_did_progress.append(cleanup_after_media_sync)
     if hasattr(gui_hooks, "theme_did_change"):  # newer Anki builds
         gui_hooks.theme_did_change.append(_on_theme_change)
 

@@ -6,16 +6,18 @@ import logging
 from pathlib import Path
 from urllib.parse import unquote
 
+from anki.sync import SyncStatus
 from aqt import dialogs, mw
 from aqt.operations import QueryOp
 from aqt.qt import QTimer
-from aqt.utils import askUser, tooltip
+from aqt.utils import askUser, tooltip, tr as anki_tr
 
 from .drawing_media import MEDIA_NAME
 from .i18n import tr
 
 _OBSOLETE = "caliPlusObsoleteDrawings"
 _log = logging.getLogger(__name__)
+_cleanup_ticket = None
 
 
 def queue_media_check(*filenames: str) -> None:
@@ -94,7 +96,20 @@ def cleanup_menu() -> None:
 
 
 def cleanup_previous_session() -> None:
-    """Give the previous session's Undo history time to expire before checking its old revisions."""
+    if not mw.pm.sync_auth():
+        _schedule_cleanup()
+
+
+def cleanup_after_media_sync(progress: str) -> None:
+    # The start/stop hook also fires after a failed or cancelled sync.
+    if progress == anki_tr.sync_media_complete() and mw.pm.media_syncing_enabled():
+        auth = mw.pm.sync_auth()
+        if auth:
+            _schedule_cleanup(auth)
+
+
+def _schedule_cleanup(auth=None) -> None:
+    global _cleanup_ticket
     col = mw.col
     if col is None:
         return
@@ -102,22 +117,35 @@ def cleanup_previous_session() -> None:
     candidates = {name for name in profile.get(_OBSOLETE, []) if MEDIA_NAME.fullmatch(name)}
     if not candidates:
         return
+    ticket = _cleanup_ticket = object()
 
-    def cleaned(_count):
-        if mw.col is col:
-            profile[_OBSOLETE] = sorted(set(profile.get(_OBSOLETE, [])) - candidates)
+    def clean(current):
+        if current is not col:
+            return None
+        if auth is not None:
+            # A normal collection sync can clear history. Media-only and no-op syncs may not.
+            undo = current.undo_status()
+            if undo.undo or undo.redo or current.sync_status(auth).required != SyncStatus.NO_CHANGES:
+                return None
+        return trash_unused(current, candidates)
+
+    def cleaned(count):
+        if count is None or mw.col is not col:
+            return
+        profile[_OBSOLETE] = sorted(set(profile.get(_OBSOLETE, [])) - candidates)
+        if count and auth is not None and mw.pm.sync_auth() == auth and not mw.media_syncer.is_syncing():
+            mw.media_syncer.start()
 
     def run():
-        if mw.col is not col:
+        if mw.col is not col or _cleanup_ticket is not ticket or mw.pm.sync_auth() != auth:
             return
         if not _cleanup_is_safe():
-            QTimer.singleShot(15000, run)
+            QTimer.singleShot(5000, run)
             return
 
         def failed(exc):
             _log.warning("Could not clean old Plus drawings: %s", exc)
 
-        QueryOp(parent=mw, op=lambda current: trash_unused(current, candidates) if current is col else 0,
-                success=cleaned).failure(failed).run_in_background()
+        QueryOp(parent=mw, op=clean, success=cleaned).failure(failed).run_in_background()
 
-    QTimer.singleShot(3000, run)
+    QTimer.singleShot(500 if auth is not None else 3000, run)

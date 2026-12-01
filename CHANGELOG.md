@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.1.15
+
+### 简体中文
+
+- 同步成功后自动清理已无引用的旧绘图，并同步这些删除，无需重启 Anki。保留仍有引用或可能被撤销操作用到的版本。
+
+### English
+
+- After a successful sync, automatically move unreferenced drawing revisions to media trash and sync the removals without restarting Anki. Keep files still referenced or potentially needed by Undo or Redo.
+
 ## v0.1.14
 
 ### 简体中文

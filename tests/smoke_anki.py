@@ -1,5 +1,6 @@
 """Exercise the desktop add-on and its hosted update in a profile with no account."""
 import json
+import os
 import shutil
 import sys
 import time
@@ -548,7 +549,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.13"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.14"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -699,6 +700,62 @@ def media_cleanup(mw, note):
         col.models.update_dict(notetype)
 
 
+def media_cleanup_sync(mw, nid, endpoint):
+    from unittest.mock import patch
+    from urllib.parse import urlsplit
+
+    from aqt.sync import full_upload
+    from aqt.utils import tr
+    from anki_cali_draw_plus.drawing_media import media_name
+    from anki_cali_draw_plus.media_cleanup import queue_media_check
+
+    assert urlsplit(endpoint).hostname == "127.0.0.1", "Use an isolated local sync server"
+    completions = []
+
+    def media_progress(progress):
+        if progress == tr.sync_media_complete():
+            completions.append(progress)
+
+    def sync(start, transfers=1):
+        before = len(completions)
+        start()
+        until(lambda: len(completions) >= before + transfers and not mw.media_syncer.is_syncing(),
+              "local sync and media transfers", seconds=30)
+
+    auth = mw.col.sync_login("cali-sync-test", "fixture-password", endpoint)
+    mw.pm.set_custom_sync_url(endpoint)
+    mw.pm.set_sync_key(auth.hkey)
+    aqt.gui_hooks.media_sync_did_progress.append(media_progress)
+    try:
+        with patch("aqt.sync.confirm_full_upload", full_upload):
+            sync(mw.onSync)
+        col = mw.col
+        folder = Path(col.media.dir())
+        old = f'<svg xmlns="http://www.w3.org/2000/svg"><desc>{time.time_ns()}</desc></svg>'.encode()
+        filename = col.media.write_data(media_name(old), old)
+        note = col.get_note(nid)
+        back = note["Back"]
+        note["Back"] = back + f'<img src="{filename}">'
+        col.update_note(note)
+        sync(mw.onSync)
+        note["Back"] = back
+        col.update_note(note)
+        queue_media_check(filename)
+        sync(mw.media_syncer.start)
+        pause(950)
+        assert (folder / filename).exists() and col.undo_status().undo, "media-only sync broke Undo"
+        sync(mw.onSync, transfers=2)
+        assert not (folder / filename).exists(), "normal sync did not clean the old drawing"
+        assert not col.media.check().missing
+        col.media.restore_trash()
+        assert (folder / filename).read_bytes() == old
+        print("Sync cleanup: media-only kept Undo, normal sync removed old SVG and sent deletion, trash restored original bytes")
+    finally:
+        aqt.gui_hooks.media_sync_did_progress.remove(media_progress)
+        mw.pm.clear_sync_auth()
+        mw.pm.set_custom_sync_url(None)
+
+
 def run():
     browser = preview = None
     try:
@@ -823,6 +880,8 @@ def run():
             review_tools(mw, add_on, actual)
             tall_drawing_in_preview_and_review(mw)
             media_cleanup(mw, col.get_note(note.id))
+            if endpoint := os.environ.get("CALI_PLUS_TEST_SYNC_URL"):
+                media_cleanup_sync(mw, note.id, endpoint)
             fixture.write_text(json.dumps({**original, "updated": changed.filename}))
         else:
             github_update(mw, add_on)

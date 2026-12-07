@@ -16,15 +16,16 @@ from aqt.qt import (
     QKeySequence,
     QKeySequenceEdit,
     QLabel,
+    QPushButton,
     QRadioButton,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
-from aqt.utils import showWarning
+from aqt.utils import showWarning, tooltip
 
-from .blackboard import ADDON, DEFAULT_SAVE, get_config
+from .blackboard import ADDON, DEFAULT_SAVE, get_config, reset_bar_layout
 
 LAST_FIELD_LABEL = "(Last field of the note)"
 
@@ -161,9 +162,35 @@ class SettingsDialog(QDialog):
             ]
         )
         self.k_zen = QKeySequenceEdit()
+        self.finger = _combo(
+            [
+                ("Draw until I use a stylus, then pan and zoom (default)", "auto"),
+                ("Always pan and zoom (never draw with a finger)", "pan"),
+                ("Always draw (two fingers pan and zoom)", "draw"),
+            ]
+        )
+        self.cursor_style = _combo(
+            [
+                ("Cross (default)", "cross"),
+                ("Dot in the ink colour", "dot"),
+                ("Circle", "circle"),
+                ("Circle as big as the pen", "size"),
+                ("Normal mouse pointer", "arrow"),
+                ("Hidden", "none"),
+            ]
+        )
+        self.cursor_size = QSpinBox()
+        self.cursor_size.setRange(8, 96)
+        self.cursor_size.setSuffix(" px")
+        self.cursor_style.currentIndexChanged.connect(self._sync_cursor_size)
         form.addRow(self.pressure_on)
         form.addRow("Strength:", self.pressure_strength)
         form.addRow(_hint("Needs a pressure-sensitive pen. Mouse and finger strokes always have a constant width."))
+        form.addRow("One finger:", self.finger)
+        form.addRow(_hint("Two fingers always pan and pinch-zoom the blackboard (in annotation mode they scroll the card). "
+                          "While the stylus touches the screen, fingers and palms are ignored."))
+        form.addRow("Pen cursor:", self.cursor_style)
+        form.addRow("Cursor size:", self.cursor_size)
         form.addRow("Zen mode:", self.zen_mode)
         form.addRow("Zen shortcut:", self.k_zen)
         form.addRow(
@@ -231,6 +258,10 @@ class SettingsDialog(QDialog):
         lay.addWidget(self.show_board)
         lay.addWidget(self.show_annot)
         lay.addWidget(self.show_editor)
+        lay.addWidget(_hint("Every bar has a small handle that appears when you hover over it: drag the dots to move the bar, use - / + to make it smaller or bigger (click the percentage to reset it), pin it on top or close it. Closed bars come back from the grid button in the top-left corner."))
+        reset = QPushButton("Reset bar positions and sizes")
+        reset.clicked.connect(self._reset_bars)
+        lay.addWidget(reset)
         lay.addWidget(_hint("Hidden buttons stay available from Tools > Anki-Cali Draw, the card's right-click menu and the keyboard shortcuts. The editor button appears the next time you open an editor window."))
         lay.addStretch(1)
         return w
@@ -255,6 +286,13 @@ class SettingsDialog(QDialog):
         self.pressure_strength.setValue(int(cfg.get("pressure_strength", 70)))
         self.pressure_strength.setEnabled(on)
         _select(self.zen_mode, cfg.get("zen_style", "writing"))
+        _select(self.finger, cfg.get("finger_action", "auto"))
+        _select(self.cursor_style, cfg.get("cursor_style", "cross"))
+        try:
+            self.cursor_size.setValue(int(cfg.get("cursor_size", 24)))
+        except (TypeError, ValueError):
+            self.cursor_size.setValue(24)
+        self._sync_cursor_size()
         self.k_zen.setKeySequence(QKeySequence(cfg.get("zen_shortcut", "Alt+Z")))
         self.show_board.setChecked(bool(cfg.get("show_board_button", True)))
         self.show_annot.setChecked(bool(cfg.get("show_annotate_button", True)))
@@ -294,6 +332,9 @@ class SettingsDialog(QDialog):
             annotate_shortcut=_key_text(self.k_annot),
             zen_shortcut=_key_text(self.k_zen),
             zen_style=self.zen_mode.currentData(),
+            finger_action=self.finger.currentData(),
+            cursor_style=self.cursor_style.currentData(),
+            cursor_size=self.cursor_size.value(),
             pressure_enabled=self.pressure_on.isChecked(),
             pressure_strength=self.pressure_strength.value(),
             placement=self.placement.currentData(),
@@ -310,6 +351,13 @@ class SettingsDialog(QDialog):
         return cfg
 
     # --------------------------------------------------------------- actions
+    def _sync_cursor_size(self, *_args) -> None:
+        self.cursor_size.setEnabled(self.cursor_style.currentData() in ("cross", "dot", "circle"))
+
+    def _reset_bars(self) -> None:
+        reset_bar_layout()  # applied to the open blackboard / annotation bars right away
+        tooltip("Bar positions and sizes reset.", parent=self)
+
     def _restore(self) -> None:
         self._load(mw.addonManager.addonConfigDefaults(ADDON) or {})
 

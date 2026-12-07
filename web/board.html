@@ -8,11 +8,11 @@ html,body{margin:0;height:100%;overflow:hidden;background:transparent;touch-acti
 body::before{content:"";position:fixed;left:0;top:0;right:0;bottom:0;background:var(--bg,#fff);opacity:var(--bgop,1);z-index:-1;pointer-events:none}
 body.dark{--bg:#121212}
 #base,#top{position:absolute;left:0;top:0;width:100%;height:100%}
-#tools,#props,#acts,#zoombar{position:fixed;z-index:5}
-#tools{top:10px;left:50%;transform:translateX(-50%);flex-wrap:wrap;justify-content:center;max-width:94vw}
-#props{left:10px;top:50%;transform:translateY(-50%);flex-direction:column;padding:6px 4px;gap:4px}
-#swatches{display:flex;flex-direction:column;align-items:center;gap:5px}
-#acts{bottom:10px;left:50%;transform:translateX(-50%)}
+#tools,#props,#acts,#zoombar{position:fixed}
+#tools{top:10px;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;flex-wrap:wrap;justify-content:center}
+#props{top:78px;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;flex-wrap:wrap;justify-content:center}
+#swatches{display:flex;align-items:center;gap:5px;padding:0 3px}
+#acts{bottom:10px;right:10px}
 #zoombar{left:10px;bottom:10px;gap:4px}
 #zoombar input{width:96px;accent-color:var(--ac)}
 #zlabel{min-width:52px;color:var(--mut);padding:0 4px}
@@ -21,7 +21,7 @@ body.dark{--bg:#121212}
 </style></head><body>
 <canvas id="base"></canvas><canvas id="top"></canvas>
 <div id="tools" class="ad-isl ad-ui"></div>
-<div id="props" class="ad-isl ad-ui ad-vert"></div>
+<div id="props" class="ad-isl ad-ui"></div>
 <div id="acts" class="ad-isl ad-ui"></div>
 <div id="zoombar" class="ad-isl ad-ui"></div>
 <div id="toast"></div>
@@ -31,7 +31,8 @@ body.dark{--bg:#121212}
 (function(){
 "use strict";
 const C=AnkiDrawCore,P=C.P,svg=C.svg;
-const S=Object.assign({theme:"light",opacity:1,scale:2,exportDark:false,exportBackground:true,pressure:.7,zen:"writing",zenKey:"",
+const S=Object.assign({theme:"light",opacity:1,scale:2,exportDark:false,exportBackground:true,pressure:.7,zen:"writing",zenKey:"",layout:{},
+  finger:"auto",cursor:"cross",cursorSize:24,
   favs:["#e03131","#1971c2","#2f9e44","#f08c00","#9c36b5"]},window.ANKI_SETTINGS||{});
 const send=c=>{typeof pycmd==="function"?pycmd(c):console.warn(c.slice(0,40))};
 const $=id=>document.getElementById(id);
@@ -43,8 +44,8 @@ bgop(S.opacity);
 C.installTips(document.body);
 const ring=C.el("div","ad-ring");document.body.appendChild(ring);
 
-let saveBase="Save to card",zenHidden=S.zen==="toggle",busyTimer=null;
-const D=C.engine({base:$("base"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,
+let saveBase="Save to card",zenHidden=S.zen==="toggle",busyTimer=null,editing=false;   // editing: a picture from a note was reopened
+const D=C.engine({base:$("base"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,textHost:document.body,
   isDark:()=>document.body.classList.contains("dark"),
   accent:()=>getComputedStyle(document.body).getPropertyValue("--ac").trim(),
   hooks:{sel:onSel,busy:onBusy,zoom:updateZoomUI}});
@@ -57,13 +58,15 @@ function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");cle
 /* ---------- tools ---------- */
 const tbtn={};
 function setTool(t){D.setTool(t);for(const k in tbtn)tbtn[k].classList.toggle("on",k===t)}
-[["select","Select / move / resize / rotate"],["pen","Pen"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["hand","Pan"]]
+[["select","Select / move / resize / rotate (double-click a text to edit it)"],["pen","Pen"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],
+ ["text","Text - click where you want to type, click outside to finish (size follows the thickness)"],["eraser","Eraser"],["hand","Pan (with a stylus you can also pan and pinch-zoom with your fingers)"]]
  .forEach(([t,h])=>tbtn[t]=btn($("tools"),svg(t==="hand"?P.hand:P[t]),h,()=>setTool(t)));
 sep($("tools"));
 btn($("tools"),svg(P.undo),"Undo",D.undo);
 btn($("tools"),svg(P.redo),"Redo",D.redo);
 sep($("tools"));
-const trashBtn=btn($("tools"),svg(P.trash),"Clear canvas",()=>D.hasSel?D.delSel():D.clear());
+const trashBtn=btn($("tools"),svg(P.trash),"Clear canvas",()=>{if(D.hasSel)D.delSel();else clearAll()});
+function clearAll(){D.clear();if(editing){editing=false;send("calidraw:editdone")}}   // a cleared board is a new drawing
 const eyeBtn=btn($("tools"),svg(P.eye),"",()=>toggleZen());
 
 /* ---------- colours: ink + 5 favourites + spectrum picker ---------- */
@@ -83,14 +86,17 @@ function renderSwatches(){
 }
 const picker=C.makePicker({parent:document.body,getColor:()=>D.color,getFavs:()=>S.favs,setFavs:setFavs,
   onPick:(c,final)=>{D.setColor(c,final);markSwatch()},
-  place:pop=>{pop.style.left="64px";pop.style.top=Math.max(8,Math.min(innerHeight-pop.offsetHeight-8,innerHeight/2-pop.offsetHeight/2))+"px"}});
+  place:pop=>{                                           // below (or above) the colours bar, wherever it has been moved
+    const r=$("props").getBoundingClientRect();
+    pop.style.left=Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,r.left))+"px";
+    let y=r.bottom+8;if(y+pop.offsetHeight>innerHeight-8)y=Math.max(8,r.top-pop.offsetHeight-8);pop.style.top=y+"px"}});
 renderSwatches();
 sep($("props"));
 
 /* ---------- thickness slider ---------- */
 const wbox=C.el("div","ad-wrap"),wdot=C.el("div","ad-wdot","<i></i>"),wl=C.el("div","ad-wl","3");
 function showWidth(w){wl.textContent=w;wdot.firstChild.style.width=wdot.firstChild.style.height=Math.min(20,Math.max(2,w))+"px"}
-const ws=C.makeSlider({min:1,max:40,step:.5,value:3,vertical:true,tip:"Pen thickness (slide up = thicker)",
+const ws=C.makeSlider({min:1,max:40,step:.5,value:3,vertical:false,tip:"Pen thickness (slide right = thicker)",buttons:true,btnStep:1,
   onInput:v=>{D.setWidth(v);showWidth(v)},onChange:()=>D.applyWidthToSelection()});
 wbox.appendChild(wdot);wbox.appendChild(ws.el);wbox.appendChild(wl);$("props").appendChild(wbox);showWidth(3);
 
@@ -98,7 +104,7 @@ wbox.appendChild(wdot);wbox.appendChild(ws.el);wbox.appendChild(wl);$("props").a
 const copyBtn=btn($("acts"),svg(P.copy)+"Copy PNG","Copy to clipboard as PNG",()=>exportPng("copy"),"txt");
 const saveBtn=btn($("acts"),svg(P.save)+"Save to card","Export PNG and put it into the note",()=>exportPng("save"),"pri");
 function onSel(n){
-  saveBtn.lastChild.nodeValue=saveBase+(n?" (selection)":"");
+  saveBtn.lastChild.nodeValue=saveBase+(n&&!editing?" (selection)":"");
   copyBtn.lastChild.nodeValue=n?"Copy selection":"Copy PNG";
   trashBtn.setAttribute("data-tip",n?"Delete selection":"Clear canvas");
 }
@@ -127,7 +133,8 @@ function onBusy(b){                                   // "hide while writing"
 
 /* ---------- keyboard ---------- */
 addEventListener("keydown",e=>{
-  if(e.target&&e.target.tagName==="INPUT"&&e.target.type!=="range")return;
+  if(e.target&&((e.target.tagName==="INPUT"&&e.target.type!=="range")||e.target.tagName==="TEXTAREA"))return;
+  if(D.editingText)return;
   if(e.code==="Space"){D.setSpace(true);e.preventDefault();return}
   const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
   if(mod&&k==="z"){e.preventDefault();e.shiftKey?D.redo():D.undo();return}
@@ -142,15 +149,18 @@ addEventListener("keydown",e=>{
   if(k==="-"){zc(1/1.5);return}
   if(k==="0"){D.zoomAt(innerWidth/2,innerHeight/2,1);return}
   if(k==="f"){D.fit();return}
-  const m={v:"select",p:"pen",l:"line",a:"arrow",r:"rect",o:"ellipse",e:"eraser",h:"hand",8:"select",1:"pen",2:"line",3:"arrow",4:"rect",5:"ellipse",6:"eraser",7:"hand"};
+  const m={v:"select",p:"pen",l:"line",a:"arrow",r:"rect",o:"ellipse",t:"text",e:"eraser",h:"hand",8:"select",1:"pen",2:"line",3:"arrow",4:"rect",5:"ellipse",6:"eraser",7:"hand",9:"text"};
   if(m[k])setTool(m[k]);
 });
 addEventListener("keyup",e=>{if(e.code==="Space")D.setSpace(false)});
+// Ctrl + wheel / touchpad pinch over a bar must never zoom the whole page (only the canvas zooms)
+addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey)e.preventDefault()},{passive:false,capture:true});
 
-/* ---------- export: only the selection if there is one ---------- */
+/* ---------- export: only the selection if there is one (a reopened picture is always saved whole) ---------- */
+const b64utf8=t=>btoa(unescape(encodeURIComponent(t)));
 function exportPng(kind){
   D.finish();
-  const list=D.list();
+  const list=kind==="save"&&editing?D.all():D.list();
   if(!list.length){toast("Canvas is empty");return}
   const b=D.bounds(list),pad=24,x0=b[0],y0=b[1],w=b[2]-b[0]+2*pad,h=b[3]-b[1]+2*pad;
   // "Size" = how large the picture shows on the card (1x = as drawn). Saved pictures are rendered at
@@ -162,25 +172,39 @@ function exportPng(kind){
   if(S.exportBackground){g.fillStyle=S.exportDark?"#121212":"#fff";g.fillRect(0,0,c.width,c.height)}
   g.setTransform(px,0,0,px,(pad-x0)*px,(pad-y0)*px);
   for(const e of list)D.drawEl(g,e,S.exportDark);
-  send("calidraw:"+kind+":"+Math.max(1,Math.round(w*S.scale))+":"+c.toDataURL("image/png").split(",")[1]);
+  // a saved picture carries its drawing (PNG text chunk, added by Python) so it can be reopened and edited later
+  send("calidraw:"+kind+":"+Math.max(1,Math.round(w*S.scale))+":"+c.toDataURL("image/png").split(",")[1]+(kind==="save"?":"+b64utf8(D.scene(list)):""));
 }
 
 /* ---------- API used by Python ---------- */
+/* ---------- every bar is its own panel: move, keep on top, close, resize ---------- */
+const panels=C.makePanels({root:document.body,layout:S.layout||{},
+  panels:[{el:$("tools"),id:"tools",title:"Tools"},{el:$("props"),id:"props",title:"Colours & thickness"},
+          {el:$("acts"),id:"acts",title:"Copy / Save"},{el:$("zoombar"),id:"zoom",title:"Zoom"}],
+  onSave:l=>send("calidraw:layout:"+JSON.stringify(l))});
+
 window.ankiBridge={
-  clear:D.clear,
+  clear(){editing=false;D.clear()},
   setOpacity:bgop,
   configure(o){                                         // settings changed: apply live
     const zen=S.zen;Object.assign(S,o);
     if("opacity" in o)bgop(S.opacity);
     if("favs" in o){renderSwatches();picker.renderFavs()}
     if("zenKey" in o)updateZenTip();
+    D.updateCursor();
     if("zen" in o&&o.zen!==zen){zenHidden=S.zen==="toggle";document.body.classList.remove("writing");applyZen();send("calidraw:zen:"+(zenHidden?1:0))}
   },
   setSaveLabel(t){saveBase=t;onSel(D.hasSel?1:0)},
+  resetLayout(){panels.reset()},
   setTheme(t){document.body.classList.toggle("dark",t==="dark");D.redraw()},
   toggleZen:toggleZen,
   nudge(dy){D.nudge(0,dy)},                             // the title bar was hidden/shown: keep the drawing where it was
-  dump:D.dump,load:D.load
+  dump:D.dump,
+  load(j){editing=false;D.load(j)},
+  // reopen a picture that was saved into a note: what was on the board stays one Undo away
+  editDrawing(scene){D.finish();D.load(scene,{undoable:true,center:true});editing=true;onSel(0)},
+  setEditing(b){editing=!!b;onSel(D.hasSel?1:0)},
+  zoomBy(f,x,y){D.zoomBy(f,x,y)}                        // touchpad pinch / Ctrl+wheel, forwarded by Python
 };
 setTool("pen");D.resize();onSel(0);applyZen();updateZenTip();
 send("calidraw:ready");if(zenHidden)send("calidraw:zen:1");

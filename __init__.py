@@ -16,7 +16,7 @@ from aqt.qt import QAction, QKeySequence, QShortcut
 from aqt.utils import showInfo, tooltip
 
 from .annotation import AnnotationOverlay
-from .blackboard import BlackboardWindow, get_config
+from .blackboard import BlackboardWindow, get_config, media_name, scene_from_media
 from .settings import SettingsDialog
 
 NAME = "Anki-Cali Draw"
@@ -79,6 +79,70 @@ def open_from_editor(editor) -> None:
     if _board is None:
         _board = BlackboardWindow(on_toggle=toggle_board, on_settings=open_settings)
     _board.show_for_editor(editor)
+
+
+def _ensure_board() -> BlackboardWindow:
+    global _board
+    if _board is None:
+        _board = BlackboardWindow(on_toggle=toggle_board, on_settings=open_settings)
+    return _board
+
+
+# --------------------------------------------------------------------------
+# Reopening a picture saved into a note (right-click it in the editor or on the card)
+# --------------------------------------------------------------------------
+def _context_media(webview) -> Optional[str]:
+    """File name of the picture that was right-clicked in a web view, or None (Qt5 and Qt6)."""
+    try:
+        if hasattr(webview, "lastContextMenuRequest"):  # Qt6
+            request = webview.lastContextMenuRequest()
+        else:  # Qt5
+            request = webview.page().contextMenuData()
+        if request is None:
+            return None
+        url = request.mediaUrl()
+        if url is None or url.isEmpty():
+            return None
+        return media_name(url.path()) or None
+    except Exception:
+        return None
+
+
+def _add_edit_drawing_action(menu, webview, open_it) -> None:
+    name = _context_media(webview)
+    if not name:
+        return
+    scene = scene_from_media(name)
+    if scene:
+        menu.addAction(f"{NAME}: Edit this drawing").triggered.connect(lambda *_: open_it(name, scene))
+    elif name.startswith("cali-draw-"):
+        action = menu.addAction(f"{NAME}: this drawing was saved before version 1.8 and cannot be reopened")
+        action.setEnabled(False)
+
+
+def _editor_context_menu(editor_webview, menu) -> None:
+    editor = getattr(editor_webview, "editor", None)
+    if editor is None or getattr(editor, "note", None) is None:
+        return
+
+    def open_it(name: str, scene: str) -> None:
+        board = _ensure_board()
+        board.show_for_editor(editor)
+        board.edit_drawing(name, scene)
+
+    _add_edit_drawing_action(menu, editor_webview, open_it)
+
+
+def _reviewer_context_menu(webview, menu) -> None:
+    if mw.state != "review" or webview is not getattr(mw.reviewer, "web", None):
+        return
+
+    def open_it(name: str, scene: str) -> None:
+        board = _ensure_board()
+        board.show_for_reviewer()
+        board.edit_drawing(name, scene)
+
+    _add_edit_drawing_action(menu, webview, open_it)
 
 
 def toggle_zen() -> None:
@@ -245,6 +309,9 @@ _SETTING_LABELS = {
     "show_annotate_button": "Annotate toolbar button",
     "show_editor_button": "Editor draw button",
     "save_to_card": "Save to card",
+    "finger_action": "Fingers on a touch screen",
+    "cursor_style": "Pen cursor",
+    "cursor_size": "Pen cursor size",
 }
 
 
@@ -303,6 +370,8 @@ def _setup() -> None:
     gui_hooks.reviewer_did_show_question.append(_on_show_question)
     gui_hooks.reviewer_did_answer_card.append(_on_answered)
     gui_hooks.reviewer_will_show_context_menu.append(_add_context_menu)
+    gui_hooks.editor_will_show_context_menu.append(_editor_context_menu)
+    gui_hooks.webview_will_show_context_menu.append(_reviewer_context_menu)
     gui_hooks.top_toolbar_did_init_links.append(_add_toolbar_links)
     gui_hooks.editor_did_init_buttons.append(_add_editor_button)
     gui_hooks.webview_will_set_content.append(_style_toolbar)

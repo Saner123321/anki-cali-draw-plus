@@ -16,7 +16,18 @@ from aqt.qt import QApplication, QTimer
 from aqt.theme import theme_manager
 from aqt.utils import tooltip
 
-from .blackboard import FAVORITE_LISTENERS, get_config, get_favorites, pressure_value, save_favorites, zen_mode
+from .blackboard import (
+    FAVORITE_LISTENERS,
+    LAYOUT_RESET_LISTENERS,
+    get_bar_layout,
+    get_config,
+    get_favorites,
+    input_settings,
+    pressure_value,
+    save_bar_layout,
+    save_favorites,
+    zen_mode,
+)
 
 _WEB = os.path.join(os.path.dirname(__file__), "web")
 
@@ -29,6 +40,7 @@ class AnnotationOverlay:
         self._js_source: Optional[str] = None
         self.open_settings: Optional[Callable[[], None]] = None
         FAVORITE_LISTENERS.append(self.apply_settings)
+        LAYOUT_RESET_LISTENERS.append(self.reset_layout)
 
     # -- helpers ----------------------------------------------------------
     @property
@@ -47,7 +59,7 @@ class AnnotationOverlay:
                     parts.append(f.read())
             self._js_source = "\n".join(parts)
         self._web.eval(self._js_source)  # idempotent: no-op if already injected
-        self._web.eval(f"__ankidraw.show({json.dumps(self._settings())})")
+        self._web.eval(f"__ankidraw.show({json.dumps({**self._settings(), 'layout': get_bar_layout('annotate')})})")
 
     def _settings(self) -> dict:
         return {
@@ -56,11 +68,15 @@ class AnnotationOverlay:
             "zen": zen_mode(),
             "zenKey": get_config().get("zen_shortcut", "Alt+Z"),
             "favs": get_favorites(),
+            **input_settings(),
         }
 
     def apply_settings(self) -> None:
         """Settings (or favourite colours) changed: update the overlay right now."""
         self._call(f"__ankidraw.configure({json.dumps(self._settings())})")
+
+    def reset_layout(self) -> None:
+        self._call("__ankidraw.resetLayout()")
 
     def toggle_zen(self) -> None:
         self._call("__ankidraw.toggleZen()")
@@ -133,6 +149,11 @@ class AnnotationOverlay:
         elif message.startswith("ankidraw:favs:"):
             try:
                 save_favorites(json.loads(message[len("ankidraw:favs:"):]))
+            except ValueError:
+                pass
+        elif message.startswith("ankidraw:layout:"):
+            try:
+                save_bar_layout("annotate", json.loads(message[len("ankidraw:layout:"):]))
             except ValueError:
                 pass
         elif message == "ankidraw:copy":

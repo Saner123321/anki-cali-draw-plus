@@ -13,7 +13,10 @@ Advanced keys (for hand-editing `config.json`):
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.
 - `solid_background` – `true` = always solid (100 %), ignoring `board_opacity`.
 - `pressure_enabled`, `pressure_strength` – stylus pressure sensitivity (0-100).
+- `finger_action` – what one finger does on a touch screen: `auto` (default: draws until you use a stylus, then pans), `pan` (always pans) or `draw` (always draws). Two fingers always pan and pinch-zoom (in annotation mode they scroll the card).
+- `cursor_style` – pen cursor: `cross` (default), `dot` (in the ink colour), `circle`, `size` (a circle as big as the pen), `arrow` (the normal pointer) or `none` (hidden). `cursor_size` – its size in px (8 – 96; not used by `size`, `arrow`, `none`).
 - `zen_style` – `writing` (default: tools hide while you draw), `toggle` (tools stay hidden until `zen_shortcut` is pressed) or `off`. The eye button in the toolbar hides/shows the tools manually in any style.
 - `favorite_colors` – the five favourite colours (edited from the colour picker in the toolbar).
+- `bar_layout` – saved position, size, pinned and closed state of every bar (managed by dragging the bars; reset it from Settings → Toolbar).
 - `show_board_button`, `show_annotate_button` – the two icon buttons in Anki's top toolbar.
 - `show_editor_button` – the draw button in the card editor (Add / Edit / Browser). It inserts the drawing into the field you were editing.

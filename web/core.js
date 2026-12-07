@@ -22,8 +22,11 @@ const P={
  minus:'<path d="M5 12h14"/>',plus:'<path d="M12 5v14M5 12h14"/>',
  fit:'<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/>',
+ pin:'<path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3z"/>',
+ layout:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
  eye:'<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
- close:'<path d="M6 6l12 12M18 6L6 18"/>'
+ close:'<path d="M6 6l12 12M18 6L6 18"/>',
+ text:'<path d="M4 7V5h16v2M9 19h6M12 5v14"/>'
 };
 const svg=(p,w)=>'<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="'+(w||2)+'" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
 const el=(tag,cls,html)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(html!=null)e.innerHTML=html;return e};
@@ -53,6 +56,10 @@ const CSS=`
 .ad-slider.h{height:6px;width:84px}
 .ad-sfill{position:absolute;left:0;bottom:0;background:var(--ac);border-radius:4px;pointer-events:none}
 .ad-slider.v .ad-sfill{width:100%}.ad-slider.h .ad-sfill{height:100%}
+.ad-stepper{display:flex;align-items:center;gap:6px}
+.ad-stepper.v{flex-direction:column}
+.ad-root .ad-sbtn{min-width:22px;width:22px;height:22px;padding:0;border-radius:50%;background:rgba(127,127,127,.16);touch-action:none}
+.ad-sbtn svg{width:12px;height:12px}
 .ad-sthumb{position:absolute;width:14px;height:14px;border-radius:50%;background:var(--isl);border:2px solid var(--ac);pointer-events:none;box-shadow:0 1px 3px rgba(0,0,0,.3)}
 .ad-slider.v .ad-sthumb{left:-4px}.ad-slider.h .ad-sthumb{top:-4px}
 .ad-wl{min-width:26px;text-align:center;color:var(--mut);font-variant-numeric:tabular-nums}
@@ -62,7 +69,7 @@ const CSS=`
 .ad-tip{position:fixed;left:0;top:0;z-index:2147483647;background:var(--fg);color:var(--isl);padding:5px 9px;border-radius:7px;font-size:12px;pointer-events:none;opacity:0;transition:opacity .12s;white-space:nowrap}
 .ad-tip.show{opacity:1}
 .ad-ring{position:fixed;left:0;top:0;border:2px solid var(--fg);background:rgba(127,127,127,.18);border-radius:50%;pointer-events:none;display:none;z-index:6}
-.ad-pop{position:fixed;z-index:8;width:204px;padding:10px;background:var(--isl);border:1px solid var(--bd);border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.3);cursor:default}
+.ad-pop{position:fixed;z-index:900;width:204px;padding:10px;background:var(--isl);border:1px solid var(--bd);border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.3);cursor:default}
 .ad-pop canvas{display:block;width:180px;height:120px;border-radius:6px;cursor:crosshair;touch-action:none}
 .ad-pop input[type=range]{display:block;width:180px;margin:8px 0;height:12px;border-radius:6px;-webkit-appearance:none;appearance:none;background:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
 .ad-pop input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid #444}
@@ -71,13 +78,36 @@ const CSS=`
 .ad-hex{flex:1;min-width:0;border:1px solid var(--bd);background:transparent;color:var(--fg);border-radius:6px;padding:4px 6px;font:12px ui-monospace,Consolas,monospace;-webkit-user-select:text;user-select:text}
 .ad-fl{margin:8px 0 6px;color:var(--mut);font-size:11px;line-height:1.3}
 .ad-favs{display:flex;gap:6px}
+.ad-root .ad-panel{position:fixed;z-index:5}
+.ad-root .ad-panel.pinned{z-index:800}
+.ad-pill{position:absolute;left:0;bottom:100%;display:flex;align-items:center;gap:2px;height:26px;padding:0 3px;background:var(--isl);border:1px solid var(--bd);border-bottom:0;
+  border-radius:8px 8px 0 0;font-size:11px;color:var(--mut);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .12s,visibility 0s .12s;white-space:nowrap;cursor:default}
+.ad-panel.pill-below>.ad-pill{bottom:auto;top:100%;border-bottom:1px solid var(--bd);border-top:0;border-radius:0 0 8px 8px}
+/* the handle appears after a short hover (not when the pointer just passes over a bar) and stays while you use it */
+.ad-panel:hover>.ad-pill{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .12s .3s,visibility 0s .3s}
+.ad-panel.dragging>.ad-pill{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}
+.ad-pgrip{display:flex;align-items:center;gap:4px;height:100%;padding:0 6px;cursor:move;touch-action:none}
+.ad-root .ad-pill button{min-width:20px;height:20px;padding:0 3px;border-radius:5px}
+.ad-root .ad-pill .ad-ppct{min-width:42px;padding:0 4px;font-size:11px;font-variant-numeric:tabular-nums;color:var(--fg)}
+.ad-pill .ad-psep{width:1px;height:14px;background:var(--bd);margin:0 3px}
+.ad-pill svg{width:13px;height:13px}
+.ad-root .ad-barsbtn{position:fixed;left:10px;top:10px;z-index:850;width:30px;height:30px;min-width:30px;padding:0;border-radius:50%;background:var(--isl);border:1px solid var(--bd);opacity:.4;transition:opacity .15s}
+.ad-root .ad-barsbtn:hover{opacity:1}
+.ad-barsmenu{position:fixed;left:10px;top:46px;z-index:950;min-width:210px;padding:8px;background:var(--isl);border:1px solid var(--bd);border-radius:12px;box-shadow:0 6px 22px rgba(0,0,0,.3)}
+.ad-barsmenu label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer}
+.ad-barsmenu label:hover{background:rgba(127,127,127,.15)}
+.ad-barsmenu input{margin:0;accent-color:var(--ac)}
+.ad-barsmenu hr{border:0;border-top:1px solid var(--bd);margin:6px 0}
 .ad-root.zen .ad-ui,.ad-root.writing .ad-ui,.ad-root.zen .ad-pop,.ad-root.writing .ad-pop{opacity:0!important;pointer-events:none!important}
 /* while zen mode hides the tools, one faint eye stays so you can always bring them back (also on touch screens) */
-.ad-root .ad-ghost{display:none;position:fixed;top:10px;right:10px;z-index:7;width:32px;height:32px;min-width:32px;padding:0;border-radius:50%;
+.ad-root .ad-ghost{display:none;position:fixed;top:10px;right:10px;z-index:960;width:32px;height:32px;min-width:32px;padding:0;border-radius:50%;
   color:#e03131;background:var(--isl);border:1px solid #e03131;box-shadow:0 1px 6px rgba(0,0,0,.2);opacity:.4;transition:opacity .15s;pointer-events:auto}
 .ad-root.zen .ad-ghost{display:inline-flex}
 .ad-root .ad-ghost:hover{opacity:1;background:var(--isl);color:#e03131}
-.ad-root.shot .ad-ui,.ad-root.shot .ad-ring,.ad-root.shot .ad-pop,.ad-root.shot .ad-ghost{visibility:hidden}
+.ad-root.shot .ad-ui,.ad-root.shot .ad-ring,.ad-root.shot .ad-pop,.ad-root.shot .ad-ghost,.ad-root.shot .ad-text{visibility:hidden}
+/* text tool: the box you type into (drawn on the canvas once you finish) */
+.ad-root .ad-text{position:fixed;left:0;top:0;z-index:4;margin:0;padding:0;border:0;outline:1px dashed var(--ac);outline-offset:3px;background:transparent;
+  resize:none;overflow:hidden;white-space:pre;transform-origin:0 0;min-width:4px;-webkit-user-select:text;user-select:text;caret-color:var(--ac)}
 `;
 
 function hsv2hex(h,s,v){
@@ -88,6 +118,19 @@ function hex2hsv(hex){
   const n=parseInt(m[1],16),r=(n>>16&255)/255,g=(n>>8&255)/255,b=(n&255)/255,mx=Math.max(r,g,b),mn=Math.min(r,g,b),d=mx-mn;
   let h=0;if(d){h=mx===r?((g-b)/d)%6:mx===g?(b-r)/d+2:(r-g)/d+4;h=(h*60+360)%360}
   return[h,mx?d/mx:0,mx]}
+
+/* ------------------------------------------------------------------ text elements
+   {t:"text", s:"the text", fs:font size, a:rotation (radians), p:[[x,y]] = top-left corner}.
+   Rotation and scaling are stored, not baked into points (letters cannot be turned into points). */
+const FONT='"Segoe UI",system-ui,-apple-system,Roboto,"Helvetica Neue",Arial,sans-serif',LH=1.25;
+const mctx=document.createElement("canvas").getContext("2d");
+function textSize(e){
+  mctx.font=e.fs+"px "+FONT;const ls=String(e.s).split("\n");let w=0;
+  for(const l of ls)w=Math.max(w,mctx.measureText(l).width);
+  return[Math.max(w,e.fs*.3),ls.length*e.fs*LH]}
+function textCorners(e){
+  const z=textSize(e),a=e.a||0,c=Math.cos(a),s=Math.sin(a),x=e.p[0][0],y=e.p[0][1];
+  return[[0,0],[z[0],0],[z[0],z[1]],[0,z[1]]].map(q=>[x+q[0]*c-q[1]*s,y+q[0]*s+q[1]*c])}
 
 /* ------------------------------------------------------------------ tooltips (HTML, not native)
    Native title="" tooltips are OS windows: on a see-through window they render as black bars. */
@@ -122,7 +165,25 @@ function makeSlider(o){
   box.addEventListener("pointermove",e=>{if(dragging)fromEvent(e)});
   ["pointerup","pointercancel"].forEach(n=>box.addEventListener(n,()=>{if(dragging){dragging=false;if(o.onChange)o.onChange(v)}}));
   paint();
-  return{el:box,get value(){return v},set(nv){v=nv;paint()}};
+  if(!o.buttons)return{el:box,get value(){return v},set(nv){v=nv;paint()}};
+  // + / - buttons: one click = one step, hold = keep stepping
+  const wrap=el("div","ad-stepper "+(o.vertical?"v":"h")),stepBy=o.btnStep||o.step;
+  function mk(sign){
+    const b=el("button","ad-sbtn",svg(sign>0?P.plus:P.minus));b.setAttribute("data-tip",sign>0?(o.plusTip||"Thicker"):(o.minusTip||"Thinner"));
+    let t1=null,t2=null,held=false;
+    const step=()=>{const nv=clamp(Math.round((v+sign*stepBy)/o.step)*o.step,o.min,o.max);if(nv!==v){v=nv;paint();o.onInput(v)}};
+    const stop=()=>{clearTimeout(t1);clearInterval(t2);if(held){held=false;if(o.onChange)o.onChange(v)}};
+    b.addEventListener("pointerdown",e=>{
+      if(e.button>0&&e.pointerType==="mouse")return;
+      held=true;try{b.setPointerCapture(e.pointerId)}catch(_){}step();
+      t1=setTimeout(()=>{t2=setInterval(step,70)},400);e.preventDefault()});
+    ["pointerup","pointercancel"].forEach(n=>b.addEventListener(n,stop));
+    b.addEventListener("click",e=>{if(e.detail===0){step();if(o.onChange)o.onChange(v)}});   // keyboard activation
+    return b}
+  const minus=mk(-1),plus=mk(1);
+  if(o.vertical){wrap.appendChild(plus);wrap.appendChild(box);wrap.appendChild(minus)}     // up = thicker
+  else{wrap.appendChild(minus);wrap.appendChild(box);wrap.appendChild(plus)}
+  return{el:wrap,get value(){return v},set(nv){v=nv;paint()}};
 }
 
 /* ------------------------------------------------------------------ colour picker + 5 favourites */
@@ -172,11 +233,134 @@ function makePicker(h){
   return api;
 }
 
+/* ------------------------------------------------------------------ floating bars
+   Every toolbar is its own panel: drag it, keep it on top, close it, resize it. The layout is
+   saved through o.onSave. A small "bars" button re-opens closed ones and resets the layout. */
+function makePanels(o){
+  const root=o.root,list=[],KEEP=48;let zTop=20,timer=null;
+  const layout=o.layout||{};
+  const fromLayout=l=>l?{x:typeof l.x==="number"?l.x:null,y:typeof l.y==="number"?l.y:null,
+    s:typeof l.x==="number"&&typeof l.s==="number"?clamp(l.s,.5,2.5):1,pin:!!l.pin,closed:!!l.closed}
+    :{x:null,y:null,s:1,pin:false,closed:false};
+  const snapshot=()=>{const out={};list.forEach(p=>{const s=p.st,c={};
+    if(s.x!=null){c.x=Math.round(s.x);c.y=Math.round(s.y)}
+    if(s.s&&s.s!==1)c.s=+s.s.toFixed(2);if(s.pin)c.pin=1;if(s.closed)c.closed=1;
+    if(Object.keys(c).length)out[p.id]=c});return out};
+  const save=()=>{clearTimeout(timer);timer=setTimeout(()=>{if(o.onSave)o.onSave(snapshot())},400)};
+  function apply(p){
+    const s=p.st,e=p.el;
+    e.style.display=s.closed?"none":"";
+    e.classList.toggle("pinned",!!s.pin);if(s.pin)e.style.zIndex="";
+    if(s.x!=null){e.style.left=s.x+"px";e.style.top=s.y+"px";e.style.right="auto";e.style.bottom="auto";
+      e.style.transformOrigin="0 0";e.style.transform=s.s&&s.s!==1?"scale("+s.s+")":"none"}
+    else{e.style.left=e.style.top=e.style.right=e.style.bottom=e.style.transform=e.style.transformOrigin=""}
+    p.pinBtn.classList.toggle("on",!!s.pin);if(p.row)p.row.checked=!s.closed;
+    if(p.pct)p.pct.textContent=Math.round((s.s||1)*100)+"%";
+  }
+  function absolutize(p){if(p.st.x==null&&!p.st.closed){const r=p.el.getBoundingClientRect();p.st.x=r.left;p.st.y=r.top}}
+  function keepOnScreen(p){
+    if(p.st.x==null||p.st.closed)return;apply(p);
+    const r=p.el.getBoundingClientRect(),dx=clamp(r.left,KEEP-r.width,innerWidth-KEEP)-r.left,dy=clamp(r.top,0,innerHeight-KEEP/2)-r.top;
+    if(dx||dy){p.st.x+=dx;p.st.y+=dy;apply(p)}}
+  const raise=p=>{if(!p.st.pin){zTop=zTop>700?20:zTop+1;p.el.style.zIndex=String(zTop)}};
+  const all=f=>list.forEach(f);
+
+  (o.panels||[]).forEach(def=>{
+    const e=def.el,p={id:def.id,title:def.title,el:e,st:fromLayout(layout[def.id])};
+    e.classList.add("ad-panel");
+    const pill=el("div","ad-pill",'<span class="ad-pgrip" data-tip="Drag to move this bar">\u22EE\u22EE <b>'+def.title+'</b></span>');
+    const mk=(html,tip,cls)=>{const b=el("button",cls||"",html);b.setAttribute("data-tip",tip);pill.appendChild(b);return b};
+    pill.appendChild(el("div","ad-psep"));
+    const smaller=mk(svg(P.minus),"Make this bar smaller","ad-psz");
+    const pct=mk("100%","Size of this bar - click to reset it to 100%","ad-ppct");
+    const bigger=mk(svg(P.plus),"Make this bar bigger","ad-psz");
+    pill.appendChild(el("div","ad-psep"));
+    const pin=mk(svg(P.pin),"Keep this bar on top");
+    const cls=mk(svg(P.close),"Close this bar (bring it back with the bars button)");
+    e.appendChild(pill);p.pinBtn=pin;p.pct=pct;list.push(p);
+    e.addEventListener("pointerenter",()=>e.classList.toggle("pill-below",e.getBoundingClientRect().top<34));
+    e.addEventListener("pointerdown",()=>raise(p),true);
+    pin.onclick=()=>{p.st.pin=!p.st.pin;if(!p.st.pin)raise(p);apply(p);save()};
+    cls.onclick=()=>{p.st.closed=true;apply(p);save()};
+    // ---- move: drag the handle. Stops on release / cancel / lost capture; a mouse that was released
+    //      elsewhere stops it too (a stylus is not checked that way: many pens report no pressed button).
+    const grip=pill.querySelector(".ad-pgrip");let d=null;
+    const endMove=()=>{if(!d)return;d=null;e.classList.remove("dragging");keepOnScreen(p);save()};
+    grip.addEventListener("pointerdown",ev=>{
+      if(ev.button>0&&ev.pointerType==="mouse")return;
+      absolutize(p);apply(p);d={ox:ev.clientX-p.st.x,oy:ev.clientY-p.st.y};
+      try{grip.setPointerCapture(ev.pointerId)}catch(_){}e.classList.add("dragging");raise(p);ev.preventDefault()});
+    grip.addEventListener("pointermove",ev=>{
+      if(!d)return;
+      if(ev.pointerType==="mouse"&&ev.buttons===0){endMove();return}
+      p.st.x=ev.clientX-d.ox;p.st.y=ev.clientY-d.oy;apply(p)});
+    ["pointerup","pointercancel"].forEach(n=>grip.addEventListener(n,endMove));
+    grip.addEventListener("lostpointercapture",ev=>{if(ev.pointerType==="mouse")endMove()});
+    addEventListener("blur",endMove);
+    // ---- resize: the - / + buttons change the size in 10 % steps (hold to keep going, click the % to reset).
+    //      Nothing is dragged, so a bar can never "follow" the pointer by accident.
+    function setScale(ns){
+      ns=clamp(Math.round(ns*100)/100,.5,2.5);const old=p.st.s||1;if(ns===old)return;
+      absolutize(p);apply(p);
+      const r=e.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,bw=r.width/old,bh=r.height/old;
+      p.st.s=ns;p.st.x=cx-bw*ns/2;p.st.y=cy-bh*ns/2;                      // the bar grows / shrinks around its centre
+      apply(p);keepOnScreen(p)}
+    function holdButton(b,dir){
+      let t1=null,t2=null,t3=null,held=false;
+      const step=()=>setScale((p.st.s||1)+dir*.1);
+      const stop=()=>{clearTimeout(t1);clearTimeout(t3);clearInterval(t2);if(held){held=false;save()}};
+      b.addEventListener("pointerdown",ev=>{
+        if(ev.button>0&&ev.pointerType==="mouse")return;
+        held=true;try{b.setPointerCapture(ev.pointerId)}catch(_){}step();
+        t1=setTimeout(()=>{t2=setInterval(step,110)},450);t3=setTimeout(stop,6000);ev.preventDefault();ev.stopPropagation()});
+      ["pointerup","pointercancel","pointerleave","lostpointercapture"].forEach(n=>b.addEventListener(n,stop));
+      addEventListener("blur",stop);
+      b.addEventListener("click",ev=>{if(ev.detail===0){step();save()}});   // keyboard activation
+    }
+    holdButton(smaller,-1);holdButton(bigger,1);
+    pct.onclick=()=>{setScale(1);save()};
+  });
+
+  // the "bars" button: show / hide each bar, reset the layout
+  const bb=el("button","ad-barsbtn ad-ui",svg(P.layout));bb.setAttribute("data-tip","Bars: show, hide or reset them");
+  const menu=el("div","ad-barsmenu ad-ui");menu.style.display="none";
+  list.forEach(p=>{const lab=el("label"),cb=el("input");cb.type="checkbox";lab.appendChild(cb);lab.appendChild(document.createTextNode(p.title));
+    cb.onchange=()=>{p.st.closed=!cb.checked;apply(p);if(!p.st.closed){keepOnScreen(p);raise(p)}save()};p.row=cb;menu.appendChild(lab)});
+  menu.appendChild(el("hr"));
+  const rb=el("button","txt","Reset bar positions and sizes");menu.appendChild(rb);
+  const reset=()=>{all(p=>{p.st=fromLayout(null);p.el.style.zIndex="";apply(p)});save()};
+  rb.onclick=reset;
+  bb.onclick=()=>{menu.style.display=menu.style.display==="none"?"block":"none"};
+  root.appendChild(bb);root.appendChild(menu);
+  root.addEventListener("pointerdown",e=>{if(menu.style.display!=="none"&&!menu.contains(e.target)&&!bb.contains(e.target))menu.style.display="none"},true);
+  addEventListener("resize",()=>all(keepOnScreen));
+  all(apply);requestAnimationFrame(()=>all(keepOnScreen));
+  return{state:snapshot,reset:reset,load(l){all(p=>{p.st=fromLayout(l&&l[p.id]);apply(p)});requestAnimationFrame(()=>all(keepOnScreen))},list:list,menu:menu,button:bb};
+}
+
 /* ------------------------------------------------------------------ the drawing engine */
-const CROSS=(()=>{
-  const s="<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'><g fill='none' stroke-linecap='round'>"+
-    "<path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='#fff' stroke-width='3.4'/><path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='#111' stroke-width='1.4'/></g></svg>";
-  return'url("data:image/svg+xml;utf8,'+encodeURIComponent(s)+'") 12 12, crosshair'})();
+/* Pen cursor (Settings > Drawing): cross, dot (ink colour), circle, circle the size of the pen, normal arrow or hidden.
+   Size = width of the cursor in px. Chromium ignores cursor images over 128 px. */
+const CURSOR_STYLES=["cross","dot","circle","size","arrow","none"];
+function cursorCss(style,n,col,penPx){
+  if(style==="none")return"none";
+  if(style==="arrow")return"default";
+  let sz=clamp(Math.round(+n||24),8,96),body;
+  if(style==="size"){
+    const d=clamp(penPx,2,118);sz=Math.ceil(d+6);const c=sz/2;
+    body="<circle cx='"+c+"' cy='"+c+"' r='"+(d/2)+"' fill='none' stroke='#fff' stroke-width='3'/><circle cx='"+c+"' cy='"+c+"' r='"+(d/2)+"' fill='none' stroke='#111' stroke-width='1.2'/>"+
+         "<circle cx='"+c+"' cy='"+c+"' r='1' fill='#111'/>";
+  }else if(style==="dot"){
+    const c=sz/2;body="<circle cx='"+c+"' cy='"+c+"' r='"+(c-1.5)+"' fill='"+col+"' stroke='#fff' stroke-width='1.5'/>";
+  }else if(style==="circle"){
+    const c=sz/2;body="<circle cx='"+c+"' cy='"+c+"' r='"+(c-2)+"' fill='none' stroke='#fff' stroke-width='3'/><circle cx='"+c+"' cy='"+c+"' r='"+(c-2)+"' fill='none' stroke='#111' stroke-width='1.3'/>";
+  }else{                                                        // cross (the classic one, scaled)
+    body="<g transform='scale("+(sz/24)+")' fill='none' stroke-linecap='round'><path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='#fff' stroke-width='3.4'/>"+
+         "<path d='M12 3v6M12 15v6M3 12h6M15 12h6' stroke='#111' stroke-width='1.4'/></g>";
+  }
+  const h=Math.round(sz/2);
+  return'url("data:image/svg+xml;utf8,'+encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='"+sz+"' height='"+sz+"'>"+body+"</svg>")+'") '+h+' '+h+', crosshair'}
+const CROSS=cursorCss("cross",24);
 const RESIZE_CURSOR={nw:"nwse-resize",se:"nwse-resize",ne:"nesw-resize",sw:"nesw-resize",n:"ns-resize",s:"ns-resize",e:"ew-resize",w:"ew-resize",rot:"grab"};
 
 function engine(o){
@@ -185,6 +369,9 @@ function engine(o){
   const ZMIN=.25,ZMAX=100,ER=10;
   let els=[],undo=[],redo=[],drag=null,sel=new Set(),selBox=null,nextId=1;
   let tool="pen",color="auto",width=3,dpr=1,sawPen=false,space=false,showSel=true;
+  let edit=null,uiDown=false,gesture=null;const touches=new Map();     // text being typed; fingers on the screen
+  const textHost=o.textHost||document.body;
+  const fsOf=w=>8+4*w;                                                 // thickness slider -> font size (3 -> 20 px)
   const newId=()=>nextId++;
   const isDark=()=>o.isDark();
   const accent=()=>o.accent()||"#6965db";
@@ -195,6 +382,11 @@ function engine(o){
   function applyView(c){c.setTransform(dpr*view.z,0,0,dpr*view.z,dpr*view.x,dpr*view.y)}
   function drawEl(ctx,e,dark){
     const col=e.c==="auto"?(e.hl?"#ffd43b":inkOf(dark)):e.c;
+    if(e.t==="text"){
+      ctx.save();ctx.globalAlpha=1;ctx.fillStyle=col;ctx.translate(e.p[0][0],e.p[0][1]);if(e.a)ctx.rotate(e.a);
+      ctx.font=e.fs+"px "+FONT;ctx.textBaseline="middle";const ls=String(e.s).split("\n");
+      for(let i=0;i<ls.length;i++)ctx.fillText(ls[i],0,(i+.5)*e.fs*LH);
+      ctx.restore();return}
     ctx.strokeStyle=ctx.fillStyle=col;ctx.lineWidth=e.w;ctx.lineCap=ctx.lineJoin="round";ctx.globalAlpha=e.hl?.38:1;ctx.beginPath();
     const p=e.p;
     if(e.t==="pen"){
@@ -224,8 +416,8 @@ function engine(o){
   }
   function redraw(skip){
     sync();bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);applyView(bctx);
-    for(const e of els)if(!(skip&&skip.has(e.id)))drawEl(bctx,e,isDark());
-    if(hooks.zoom)hooks.zoom(view.z);renderTop();
+    for(const e of els)if(!(skip&&skip.has(e.id))&&!(edit&&edit.el.id===e.id))drawEl(bctx,e,isDark());
+    if(hooks.zoom)hooks.zoom(view.z);renderTop();layoutEdit();
   }
   function resize(){dpr=devicePixelRatio||1;for(const c of[base,top]){c.width=innerWidth*dpr;c.height=innerHeight*dpr}redraw()}
 
@@ -234,16 +426,21 @@ function engine(o){
   const pruneSel=()=>{const ids=new Set(els.map(e=>e.id));sel=new Set([...sel].filter(i=>ids.has(i)))};
   function doUndo(){finish();if(undo.length){redo.push(els);els=undo.pop();pruneSel();redraw();updateSel()}}
   function doRedo(){finish();if(redo.length){undo.push(els);els=redo.pop();pruneSel();redraw();updateSel()}}
-  function doClear(){if(els.length){commit([]);sel=new Set();redraw();updateSel()}}
-  function delSel(){if(sel.size){commit(els.filter(e=>!sel.has(e.id)));sel=new Set();redraw();updateSel()}}
+  function doClear(){commitText();if(els.length){commit([]);sel=new Set();redraw();updateSel()}}
+  function delSel(){commitText();if(sel.size){commit(els.filter(e=>!sel.has(e.id)));sel=new Set();redraw();updateSel()}}
 
   /* ---- geometry ---- */
   function bounds(list){let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
-    for(const e of list){const m=e.w+(e.t==="arrow"?10+2*e.w:0);
+    for(const e of list){
+      if(e.t==="text"){for(const q of textCorners(e)){x0=Math.min(x0,q[0]-2);y0=Math.min(y0,q[1]-2);x1=Math.max(x1,q[0]+2);y1=Math.max(y1,q[1]+2)}continue}
+      const m=e.w+(e.t==="arrow"?10+2*e.w:0);
       for(const q of e.p){x0=Math.min(x0,q[0]-m);y0=Math.min(y0,q[1]-m);x1=Math.max(x1,q[0]+m);y1=Math.max(y1,q[1]+m)}}
     return[x0,y0,x1,y1]}
   function segD(px,py,ax,ay,bx,by){const dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?((px-ax)*dx+(py-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));return Math.hypot(px-ax-t*dx,py-ay-t*dy)}
   function hit(e,x,y,px){
+    if(e.t==="text"){                                   // anywhere inside the (rotated) text box
+      const r=(px||8)/view.z,a=-(e.a||0),dx=x-e.p[0][0],dy=y-e.p[0][1],lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a),z=textSize(e);
+      return lx>=-r&&lx<=z[0]+r&&ly>=-r&&ly<=z[1]+r}
     const r=Math.max((px||8)/view.z+e.w/2,e.hl?e.w/2:0),p=e.p;
     if(e.t==="pen"||e.t==="poly"){
       if(p.length===1)return Math.hypot(x-p[0][0],y-p[0][1])<r;
@@ -263,7 +460,7 @@ function engine(o){
     if(e.t==="ellipse"){const x1=e.p[0][0],y1=e.p[0][1],x2=e.p[1][0],y2=e.p[1][1];return Math.hypot((x-(x1+x2)/2)/(Math.abs(x2-x1)/2||1),(y-(y1+y2)/2)/(Math.abs(y2-y1)/2||1))<=1}
     if(e.t==="poly"&&e.closed)return inPoly(e.p,x,y);
     return false}
-  function samplePts(e){const p=e.p;if(e.t==="pen"||e.t==="poly")return p;
+  function samplePts(e){const p=e.p;if(e.t==="pen"||e.t==="poly")return p;if(e.t==="text")return textCorners(e);
     const x1=p[0][0],y1=p[0][1],x2=p[1][0],y2=p[1][1],cx=(x1+x2)/2,cy=(y1+y2)/2;
     if(e.t==="rect")return[[x1,y1],[x2,y1],[x2,y2],[x1,y2],[cx,y1],[x2,cy],[cx,y2],[x1,cy]];
     if(e.t==="ellipse"){const a=[];for(let i=0;i<12;i++){const t=i*Math.PI/6;a.push([cx+Math.cos(t)*(x2-x1)/2,cy+Math.sin(t)*(y2-y1)/2])}return a}
@@ -278,6 +475,11 @@ function engine(o){
     return Object.assign({},e,{t:"poly",closed:true,p:pts})}
   const shift=(e,dx,dy)=>Object.assign({},e,{p:e.p.map(q=>[q[0]+dx,q[1]+dy].concat(q.slice(2)))});
   function xf(e,T){
+    if(e.t==="text"){                                   // move the corner, scale the font / add the angle
+      const q=e.p[0];
+      if(T.k==="s")return Object.assign({},e,{p:[[T.ax+(q[0]-T.ax)*T.sx,T.ay+(q[1]-T.ay)*T.sy]],fs:Math.max(2,e.fs*Math.sqrt(T.sx*T.sy))});
+      const c=Math.cos(T.th),s=Math.sin(T.th),dx=q[0]-T.cx,dy=q[1]-T.cy;
+      return Object.assign({},e,{p:[[T.cx+dx*c-dy*s,T.cy+dx*s+dy*c]],a:(e.a||0)+T.th})}
     if(T.k==="s")return Object.assign({},e,{p:e.p.map(q=>[T.ax+(q[0]-T.ax)*T.sx,T.ay+(q[1]-T.ay)*T.sy].concat(q.slice(2)))});
     const ee=(e.t==="rect"||e.t==="ellipse")?toPoly(e):e,c=Math.cos(T.th),s=Math.sin(T.th);
     return Object.assign({},ee,{p:ee.p.map(q=>{const dx=q[0]-T.cx,dy=q[1]-T.cy;return[T.cx+dx*c-dy*s,T.cy+dx*s+dy*c].concat(q.slice(2))})})}
@@ -318,6 +520,7 @@ function engine(o){
   function updateCursor(x,y){
     if(tool==="eraser")return setCursor("none");
     if(tool==="hand")return setCursor(drag&&drag.k==="pan"?"grabbing":"grab");
+    if(tool==="text")return setCursor("text");
     if(tool==="select"){
       if(drag&&drag.k==="move")return setCursor("move");
       if(drag&&drag.k==="xform")return setCursor(drag.m==="rot"?"grabbing":RESIZE_CURSOR[drag.name]);
@@ -326,8 +529,14 @@ function engine(o){
       if(h)return setCursor(RESIZE_CURSOR[h[0]]);
       const over=(selBox&&x>=selBox[0]&&x<=selBox[2]&&y>=selBox[1]&&y<=selBox[3])||els.some(e=>hitSelect(e,x,y));
       return setCursor(over?"move":"default")}
-    setCursor(CROSS);
+    setCursor(penCursor());
   }
+  let curKey="",curCss=CROSS;
+  function penCursor(){
+    const st=CURSOR_STYLES.indexOf(S.cursor)>=0?S.cursor:"cross",col=color==="auto"?(tool==="hl"?"#ffd43b":inkOf(isDark())):color;
+    const px=tool==="hl"?Math.min(80,width*5):width,k=st+"|"+S.cursorSize+"|"+col+"|"+px;
+    if(k!==curKey){curKey=k;curCss=cursorCss(st,S.cursorSize,col,px)}
+    return curCss}
   function moveRing(e){
     if(!ring)return;
     if(tool!=="eraser"||(e&&e.pointerType==="touch")){ring.style.display="none";return}
@@ -339,23 +548,81 @@ function engine(o){
   const world=e=>{sync();return[(e.clientX-view.x)/view.z,(e.clientY-view.y)/view.z]};
   const pressureOf=e=>e.pressure>0?e.pressure:.5;
   const busy=b=>{if(hooks.busy)hooks.busy(b)};
+
+  /* ---- fingers: pan with one finger, pinch with two (blackboard: zoom; annotation mode: scroll the card).
+     S.finger: "auto" = fingers pan once a stylus has been used (they draw before that), "pan" = always,
+     "draw" = one finger draws, two fingers pan / zoom. While the stylus touches the screen every finger
+     is ignored (palm rejection), and a gesture that was running freezes until those fingers lift. */
+  const fingerPans=()=>S.finger==="pan"||(S.finger!=="draw"&&sawPen);
+  const isTouch=e=>e.pointerType==="touch";
+  function startGesture(){
+    const pts=[...touches.values()];
+    if(!pts.length){gesture=null;return}
+    if(gesture&&gesture.k==="frozen")return;
+    if(pts.length===1)gesture={k:"pan",m:pts[0],d:0};
+    else{const a=pts[0],b=pts[1];gesture={k:"pinch",m:[(a[0]+b[0])/2,(a[1]+b[1])/2],d:Math.hypot(a[0]-b[0],a[1]-b[1])||1}}
+  }
+  function moveGesture(){
+    const g=gesture;if(!g||g.k==="frozen")return;
+    const pts=[...touches.values()];let m,d=0;
+    if(g.k==="pan")m=pts[0];
+    else{if(pts.length<2)return;const a=pts[0],b=pts[1];m=[(a[0]+b[0])/2,(a[1]+b[1])/2];d=Math.hypot(a[0]-b[0],a[1]-b[1])||1}
+    const dx=m[0]-g.m[0],dy=m[1]-g.m[1];
+    if(docMode){if(dx||dy)scrollBy(-dx,-dy)}
+    else{
+      if(g.k==="pinch"){const nz=clamp(view.z*d/g.d,ZMIN,ZMAX),f=nz/view.z;view.x=g.m[0]-(g.m[0]-view.x)*f;view.y=g.m[1]-(g.m[1]-view.y)*f;view.z=nz}
+      view.x+=dx;view.y+=dy;redraw()}
+    g.m=m;g.d=d||g.d;
+  }
+  function cancelDrag(){                                 // a second finger came: the first one was not drawing after all
+    const d=drag;if(!d)return;drag=null;busy(false);
+    if(d.k==="erase")els=d.snap;
+    redraw();updateSel();updateCursor();
+  }
+  function touchDown(e){                                 // true = handled here (no drawing)
+    if(drag&&!drag.touch)return true;                    // stylus / mouse is drawing: palm or stray finger
+    touches.set(e.pointerId,[e.clientX,e.clientY]);
+    try{top.setPointerCapture(e.pointerId)}catch(_){}
+    if(touches.size===1){
+      if(gesture&&gesture.k==="frozen")return true;
+      if(!fingerPans())return false;
+      commitText();startGesture();return true}
+    if(touches.size===2&&!(gesture&&gesture.k==="frozen")){if(drag&&drag.touch)cancelDrag();commitText();startGesture()}
+    return true;
+  }
+  function touchUp(e){                                   // true = handled here
+    if(!touches.has(e.pointerId))return!drag||drag.pid!==e.pointerId;
+    touches.delete(e.pointerId);
+    if(drag&&drag.pid===e.pointerId)return false;
+    if(!touches.size)gesture=null;else startGesture();   // one finger left after a pinch: keep panning with it
+    return true;
+  }
+
   top.addEventListener("pointerdown",e=>{
-    if(e.pointerType==="pen")sawPen=true;
-    if(e.pointerType==="touch"&&sawPen)return;           // palm rejection
-    if(e.pointerType==="touch"&&!e.isPrimary)return;     // extra fingers (never filter a stylus on this)
+    if(isTouch(e)){if(touchDown(e))return}
+    else if(e.pointerType==="pen"){sawPen=true;if(touches.size)gesture={k:"frozen"}}
+    if(edit){commitText();e.preventDefault();return}    // a click outside the text box finishes typing
     if(drag)finish();                                    // a release was missed earlier: close that stroke first
     if(e.button>0&&e.pointerType==="mouse"&&e.button!==1)return;
+    const xy=world(e),x=xy[0],y=xy[1],tag=d=>{if(d){d.pid=e.pointerId;d.touch=isTouch(e)}};
+    if(tool==="text"&&e.button===0&&!space){             // no pointer capture here: releasing it would take the focus away
+      e.preventDefault();                                // keep the focus in the new text box
+      const t=els.slice().reverse().find(q=>q.t==="text"&&hit(q,x,y,4));
+      if(t)startEdit(t,false);
+      else{const fs=fsOf(width)/view.z;startEdit({id:newId(),t:"text",c:color,fs:fs,s:"",p:[[x,y-fs*LH/2]]},true)}
+      return}
     try{top.setPointerCapture(e.pointerId)}catch(_){}
-    const xy=world(e),x=xy[0],y=xy[1];busy(true);
-    if(!docMode&&(e.button===1||tool==="hand"||space)){drag={k:"pan",sx:e.clientX-view.x,sy:e.clientY-view.y};updateCursor();return}
-    if(tool==="eraser"){drag={k:"erase",snap:els};erase(x,y);return}
-    if(tool==="select"){startSelect(e,x,y);return}
+    if(!docMode&&(e.button===1||tool==="hand"||space)){busy(true);drag={k:"pan",sx:e.clientX-view.x,sy:e.clientY-view.y};tag(drag);updateCursor();return}
+    busy(true);
+    if(tool==="eraser"){drag={k:"erase",snap:els};tag(drag);erase(x,y);return}
+    if(tool==="select"){startSelect(e,x,y);tag(drag);return}
     const w=(tool==="hl"?Math.min(80,width*5):width)/view.z;   // on-screen thickness stays what you picked, at any zoom
     const usePressure=e.pointerType==="pen"&&S.pressure>0&&tool==="pen";
     const id=newId();
     drag={k:"draw",el:(tool==="pen"||tool==="hl")
       ?{id:id,t:"pen",hl:tool==="hl",c:color,w:w,pen:usePressure,ps:usePressure?S.pressure:0,p:[[x,y,pressureOf(e)]]}
       :{id:id,t:tool,c:color,w:width/view.z,p:[[x,y],[x,y]]}};
+    tag(drag);
   });
   function startSelect(e,x,y){
     const h=sel.size?handleAt(x,y):null;
@@ -374,8 +641,14 @@ function engine(o){
     updateSel();drag={k:"move",x0:x,y0:y,dx:0,dy:0};redraw(sel);updateCursor();
   }
   top.addEventListener("pointermove",e=>{
+    if(isTouch(e)){
+      if(touches.has(e.pointerId))touches.set(e.pointerId,[e.clientX,e.clientY]);
+      if(gesture){moveGesture();return}
+      if(!drag||drag.pid!==e.pointerId)return;           // a finger that is ignored (palm) never touches the stroke
+    }
     moveRing(e);
     if(!drag){const xy=world(e);updateCursor(xy[0],xy[1]);return}
+    if(drag.touch&&!isTouch(e))return;                   // finger is drawing: the pen hovering must not add to it
     if(e.pointerType==="mouse"&&e.buttons===0){finish();return}   // mouse only: stylus drivers often report buttons=0 while touching
     const d=drag;
     if(d.k==="pan"){view.x=e.clientX-d.sx;view.y=e.clientY-d.sy;redraw();return}
@@ -399,6 +672,7 @@ function engine(o){
     renderTop();
   });
   function finish(){
+    commitText();
     if(!drag)return;
     const d=drag;drag=null;busy(false);
     if(d.k==="erase"){if(els!==d.snap){undo.push(d.snap);redo=[]}}
@@ -417,13 +691,70 @@ function engine(o){
       sel=s}
     updateSel();updateCursor();
   }
-  ["pointerup","pointercancel"].forEach(n=>top.addEventListener(n,finish));
+  ["pointerup","pointercancel"].forEach(n=>top.addEventListener(n,e=>{
+    if(isTouch(e)&&touchUp(e))return;
+    if(drag&&drag.touch&&!isTouch(e))return;            // the pen lifting must not end a finger stroke
+    if(!drag)return;
+    finish()}));
   top.addEventListener("lostpointercapture",e=>{if(e.pointerType==="mouse")finish()});
   top.addEventListener("pointerleave",()=>{if(ring)ring.style.display="none"});
   top.addEventListener("contextmenu",e=>e.preventDefault());
-  addEventListener("blur",()=>{space=false;finish()});
+  top.addEventListener("dblclick",e=>{                   // select tool: double-click a text to edit it
+    if(tool!=="select")return;const xy=world(e),t=els.slice().reverse().find(q=>q.t==="text"&&hit(q,xy[0],xy[1],4));
+    if(t){sel=new Set();updateSel();startEdit(t,false)}});
+  addEventListener("blur",()=>{space=false;touches.clear();gesture=null;finish()});
   if(docMode)addEventListener("scroll",()=>redraw(),{passive:true});
   addEventListener("resize",resize);
+
+  /* ---- text tool: a textarea on top of the canvas while you type; the text is drawn on the canvas afterwards.
+     Enter = new line; Esc, Ctrl+Enter or a click outside finishes. Colour / thickness clicks keep typing. */
+  const rootNode=textHost.getRootNode?textHost.getRootNode():document;
+  const UI_SEL=".ad-ui,.ad-pop,.ad-barsmenu,.ad-ghost,.ad-pill";
+  rootNode.addEventListener("pointerdown",e=>{
+    if(edit&&e.target!==edit.ta&&e.target.closest&&e.target.closest(UI_SEL)){uiDown=true}},true);
+  rootNode.addEventListener("pointerup",()=>{if(uiDown)setTimeout(()=>{uiDown=false},300)},true);
+  function layoutEdit(){
+    if(!edit)return;sync();
+    const e=edit.el,ta=edit.ta,z=view.z,fpx=e.fs*z;
+    ta.style.font=fpx+"px "+FONT;ta.style.lineHeight=String(LH);
+    ta.style.color=e.c==="auto"?inkOf(isDark()):e.c;
+    ta.style.transform="translate("+(e.p[0][0]*z+view.x)+"px,"+(e.p[0][1]*z+view.y)+"px)"+(e.a?" rotate("+e.a+"rad)":"");
+    ta.style.width="4px";ta.style.height="4px";
+    ta.style.width=(ta.scrollWidth+Math.ceil(fpx*.6))+"px";ta.style.height=ta.scrollHeight+"px";
+  }
+  function startEdit(t,isNew){
+    commitText();
+    const ta=document.createElement("textarea");
+    ta.className="ad-text";ta.setAttribute("wrap","off");ta.spellcheck=false;ta.value=t.s||"";
+    textHost.appendChild(ta);
+    edit={el:Object.assign({},t),orig:t,isNew:isNew,ta:ta};
+    ta.addEventListener("input",layoutEdit);
+    const stop=ev=>ev.stopPropagation();               // typing never triggers tool shortcuts
+    ta.addEventListener("keyup",stop);ta.addEventListener("keypress",stop);
+    ta.addEventListener("keydown",ev=>{ev.stopPropagation();
+      if(ev.key==="Escape"||(ev.key==="Enter"&&(ev.ctrlKey||ev.metaKey))){ev.preventDefault();commitText()}});
+    ta.addEventListener("blur",()=>{
+      if(!edit||edit.ta!==ta)return;
+      if(uiDown){                                        // a colour / thickness / bar click: keep typing
+        setTimeout(()=>{if(!edit||edit.ta!==ta)return;const a=rootNode.activeElement;
+          if(!a||(a.tagName!=="INPUT"&&a.tagName!=="TEXTAREA"))ta.focus()},0);
+        return}
+      commitText()});
+    redraw();
+    try{ta.focus();ta.setSelectionRange(ta.value.length,ta.value.length)}catch(_){}
+  }
+  function commitText(){
+    if(!edit)return;
+    const ed=edit;edit=null;
+    const s=ed.ta.value.replace(/\s+$/,"");
+    if(ed.ta.parentNode)ed.ta.parentNode.removeChild(ed.ta);
+    const e=Object.assign({},ed.el,{s:s});
+    if(!s.trim()){if(!ed.isNew)commit(els.filter(q=>q.id!==e.id))}
+    else if(ed.isNew)commit(els.concat([e]));
+    else if(s!==ed.orig.s||e.c!==ed.orig.c||e.fs!==ed.orig.fs)commit(els.map(q=>q.id===e.id?e:q));
+    redraw();updateSel();
+  }
+  function cancelEdit(){if(edit){const ta=edit.ta;edit=null;if(ta.parentNode)ta.parentNode.removeChild(ta)}}
 
   /* ---- zoom / fit (blackboard) ---- */
   function zoomAt(cx,cy,nz){nz=clamp(nz,ZMIN,ZMAX);view.x=cx-(cx-view.x)*nz/view.z;view.y=cy-(cy-view.y)*nz/view.z;view.z=nz;redraw()}
@@ -440,25 +771,45 @@ function engine(o){
 
   /* ---- public API ---- */
   const recolor=f=>{if(sel.size){commit(els.map(e=>sel.has(e.id)?Object.assign({},e,f(e)):e));redraw();updateSel()}};
+  function centerOn(list){                              // show a loaded drawing: centred, at 1x unless it is too big
+    if(docMode||!list.length)return;
+    const b=bounds(list),w=Math.max(1,b[2]-b[0]),h=Math.max(1,b[3]-b[1]);
+    const z=clamp(Math.min(1,Math.min(innerWidth/w,innerHeight/h)*.85),ZMIN,ZMAX);
+    view.z=z;view.x=innerWidth/2-(b[0]+w/2)*z;view.y=innerHeight/2-(b[1]+h/2)*z}
+  const validEl=e=>e&&typeof e==="object"&&typeof e.t==="string"&&Array.isArray(e.p)&&e.p.length>0&&e.p.every(q=>Array.isArray(q)&&q.length>=2)&&
+    (e.t!=="text"||(typeof e.s==="string"&&+e.fs>0));
+  const round=(k,v)=>typeof v==="number"?Math.round(v*1000)/1000:v;
   return{
     ZMIN:ZMIN,ZMAX:ZMAX,view:view,drawEl:drawEl,bounds:bounds,redraw:redraw,resize:resize,finish:finish,
     undo:doUndo,redo:doRedo,clear:doClear,delSel:delSel,zoomAt:zoomAt,fit:fit,
     get tool(){return tool},get color(){return color},get width(){return width},get hasSel(){return sel.size>0},
-    setTool(t){if(tool==="select"&&t!=="select"){sel=new Set();updateSel()}tool=t;if(ring&&t!=="eraser")ring.style.display="none";updateCursor();renderTop()},
-    setColor(c,final){color=c;if(final)recolor(()=>({c:c}))},
-    setWidth(w){width=w},
-    applyWidthToSelection(){recolor(e=>({w:(e.hl?Math.min(80,width*5):width)/view.z}))},
+    setTool(t){commitText();if(tool==="select"&&t!=="select"){sel=new Set();updateSel()}tool=t;if(ring&&t!=="eraser")ring.style.display="none";updateCursor();renderTop()},
+    setColor(c,final){color=c;if(edit){edit.el.c=c;layoutEdit()}if(final)recolor(()=>({c:c}));updateCursor()},
+    setWidth(w){width=w;if(edit){edit.el.fs=fsOf(w)/view.z;layoutEdit()}updateCursor()},
+    applyWidthToSelection(){recolor(e=>e.t==="text"?{fs:fsOf(width)/view.z}:{w:(e.hl?Math.min(80,width*5):width)/view.z})},
     setSpace(b){space=b},
     selectAll(){tool="select";sel=new Set(els.map(e=>e.id));updateSel();updateCursor()},
     deselect(){sel=new Set();updateSel()},
     hideSel(b){showSel=!b;renderTop()},
     list(){return sel.size?selected():els},
+    all(){return els},
     dump(){return els.length?JSON.stringify(els):""},
-    load(j){drag=null;undo=[];redo=[];sel=new Set();try{els=j?JSON.parse(j):[]}catch(_){els=[]}for(const e of els)e.id=newId();redraw();updateSel()},
+    // the drawing stored inside a saved picture, so it can be opened again later
+    scene(list){return JSON.stringify({app:"anki-cali-draw",v:1,els:(list||els).map(e=>{const c=Object.assign({},e);delete c.id;return c})},round)},
+    // j: a dump() string, a scene() string or an element array. opt.undoable: Undo brings back what was there; opt.center: show it
+    load(j,opt){
+      opt=opt||{};cancelEdit();drag=null;touches.clear();gesture=null;sel=new Set();
+      let n;try{n=typeof j==="string"?(j?JSON.parse(j):[]):(j||[])}catch(_){n=[]}
+      if(n&&!Array.isArray(n))n=Array.isArray(n.els)?n.els:[];
+      n=n.filter(validEl);for(const e of n)e.id=newId();
+      if(opt.undoable){if(els.length)undo.push(els);redo=[]}else{undo=[];redo=[]}
+      els=n;if(opt.center)centerOn(n);redraw();updateSel()},
+    zoomBy(f,x,y){zoomAt(x,y,view.z*f)},
+    get editingText(){return!!edit},
     nudge(dx,dy){view.x+=dx;view.y+=dy;redraw()},
     updateCursor:updateCursor
   };
 }
 
-return{P:P,svg:svg,el:el,clamp:clamp,CSS:CSS,installTips:installTips,makePicker:makePicker,makeSlider:makeSlider,engine:engine,hsv2hex:hsv2hex,hex2hsv:hex2hsv};
+return{P:P,svg:svg,el:el,clamp:clamp,CSS:CSS,installTips:installTips,makePicker:makePicker,makeSlider:makeSlider,makePanels:makePanels,engine:engine,hsv2hex:hsv2hex,hex2hsv:hex2hsv};
 })();

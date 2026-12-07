@@ -15,11 +15,16 @@ shortcut context, so drawing never answers your cards by accident.
 from __future__ import annotations
 
 import base64
+import html as _html
 import json
+import math
 import os
 import re
+import struct
 import time
+import zlib
 from typing import Any, Callable, Optional
+from urllib.parse import unquote
 
 from aqt import mw
 from aqt.operations.note import update_note
@@ -27,7 +32,9 @@ from aqt.qt import (
     QApplication,
     QHBoxLayout,
     QColor,
+    QEvent,
     QImage,
+    QObject,
     QInputDialog,
     QLabel,
     QToolButton,
@@ -43,6 +50,7 @@ from aqt.qt import (
 from aqt.theme import theme_manager
 from aqt.utils import restoreGeom, saveGeom, tooltip
 from aqt.webview import AnkiWebView
+
 
 ADDON = mw.addonManager.addonFromModule(__name__)
 GEOM_KEY = "caliDrawBoard"
@@ -116,6 +124,60 @@ def save_favorites(colors) -> list:
     return out
 
 
+LAYOUT_RESET_LISTENERS: list = []  # callables run when the bar layout is reset from Settings
+
+
+def _clean_layout(raw) -> dict:
+    """Bar layout from the pages, validated: {bar id: {x, y, s, pin, closed}}."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for bar_id, value in list(raw.items())[:12]:
+        if not (isinstance(bar_id, str) and re.fullmatch(r"[a-z]{1,12}", bar_id) and isinstance(value, dict)):
+            continue
+        clean: dict = {}
+        for key in ("x", "y"):
+            v = value.get(key)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and -5000 <= v <= 20000:
+                clean[key] = int(v)
+        s = value.get("s")
+        if isinstance(s, (int, float)) and not isinstance(s, bool):
+            clean["s"] = round(max(0.5, min(2.5, float(s))), 2)
+        for key in ("pin", "closed"):
+            if value.get(key):
+                clean[key] = 1
+        if clean:
+            out[bar_id] = clean
+    return out
+
+
+def get_bar_layout(kind: str) -> dict:
+    """Saved position / size / pinned / closed state of each bar ('board' or 'annotate')."""
+    raw = get_config().get("bar_layout")
+    return _clean_layout(raw.get(kind)) if isinstance(raw, dict) else {}
+
+
+def save_bar_layout(kind: str, layout) -> None:
+    cfg = dict(get_config())
+    existing = cfg.get("bar_layout")
+    layouts = dict(existing) if isinstance(existing, dict) else {}
+    layouts[kind] = _clean_layout(layout)
+    cfg["bar_layout"] = layouts
+    mw.addonManager.writeConfig(ADDON, cfg)
+
+
+def reset_bar_layout() -> None:
+    """Put every bar of the blackboard and of annotation mode back to its default place."""
+    cfg = dict(get_config())
+    cfg["bar_layout"] = {}
+    mw.addonManager.writeConfig(ADDON, cfg)
+    for listener in list(LAYOUT_RESET_LISTENERS):
+        try:
+            listener()
+        except Exception:
+            pass
+
+
 def pressure_value() -> float:
     """0.0 = pressure sensitivity off, otherwise strength 0..1."""
     cfg = get_config()
@@ -131,6 +193,187 @@ def zen_mode() -> str:
     # key is "zen_style" (not the old "zen_mode") so that everyone gets the new default: hide while writing
     mode = get_config().get("zen_style", "writing")
     return mode if mode in ("off", "toggle", "writing") else "writing"
+
+
+FINGER_MODES = ("auto", "pan", "draw")
+CURSOR_STYLES = ("cross", "dot", "circle", "size", "arrow", "none")
+
+
+def input_settings() -> dict:
+    """Finger + pen cursor settings, validated, as the drawing pages expect them."""
+    cfg = get_config()
+    finger = cfg.get("finger_action", "auto")
+    cursor = cfg.get("cursor_style", "cross")
+    try:
+        size = int(max(8, min(96, float(cfg.get("cursor_size", 24)))))
+    except (TypeError, ValueError):
+        size = 24
+    return {
+        "finger": finger if finger in FINGER_MODES else "auto",
+        "cursor": cursor if cursor in CURSOR_STYLES else "cross",
+        "cursorSize": size,
+    }
+
+
+# --------------------------------------------------------------------------
+# Reopening saved pictures: the drawing travels inside the PNG
+# --------------------------------------------------------------------------
+# Saved pictures get one extra PNG text chunk (iTXt, keyword "anki-cali-draw", zlib-compressed JSON of the
+# drawing). Image viewers ignore it, Anki syncs the file byte for byte, so the drawing can be opened again on
+# any computer. Nothing else is stored anywhere (no extra media files, no note fields).
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+SCENE_KEY = b"anki-cali-draw"
+_MAX_SCENE = 20 * 1024 * 1024
+
+
+def _png_chunk(kind: bytes, body: bytes) -> bytes:
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF)
+
+
+def _valid_scene(text: str) -> bool:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and isinstance(data.get("els"), list)
+
+
+def png_with_scene(png: bytes, scene: Optional[str]) -> bytes:
+    """Return ``png`` with the drawing stored in it (unchanged if anything looks wrong)."""
+    if not scene or not png.startswith(_PNG_SIG) or not _valid_scene(scene):
+        return png
+    end = png.rfind(b"IEND")
+    if end < 12:
+        return png
+    body = SCENE_KEY + b"\x00" + b"\x01\x00" + b"\x00" + b"\x00" + zlib.compress(scene.encode("utf-8"), 9)
+    pos = end - 4  # start of the IEND chunk (its length field)
+    return png[:pos] + _png_chunk(b"iTXt", body) + png[pos:]
+
+
+def scene_from_png(png: bytes) -> Optional[str]:
+    """The drawing stored in a picture saved by this add-on, or None."""
+    if not png.startswith(_PNG_SIG):
+        return None
+    i = len(_PNG_SIG)
+    while i + 12 <= len(png):
+        (length,) = struct.unpack(">I", png[i : i + 4])
+        kind = png[i + 4 : i + 8]
+        if kind == b"IEND":
+            break
+        body = png[i + 8 : i + 8 + length]
+        if kind == b"iTXt" and body.startswith(SCENE_KEY + b"\x00"):
+            rest = body[len(SCENE_KEY) + 1 :]
+            if len(rest) < 2:
+                return None
+            compressed = rest[0] == 1
+            rest = rest[2:]
+            _lang, _, rest = rest.partition(b"\x00")
+            _translated, _, text = rest.partition(b"\x00")
+            try:
+                raw = zlib.decompressobj().decompress(text, _MAX_SCENE) if compressed else text
+                scene = raw.decode("utf-8")
+            except (zlib.error, UnicodeDecodeError):
+                return None
+            return scene if _valid_scene(scene) else None
+        i += 12 + length
+    return None
+
+
+def media_name(name: str) -> str:
+    """A plain file name in the media folder (no folders, URL escapes decoded)."""
+    return os.path.basename(unquote(name or "").replace("\\", "/"))
+
+
+def scene_from_media(name: str) -> Optional[str]:
+    """The drawing stored in a picture of the media folder, or None."""
+    name = media_name(name)
+    if not name.lower().endswith(".png") or mw.col is None:
+        return None
+    path = os.path.join(mw.col.media.dir(), name)
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > 50 * 1024 * 1024:
+            return None
+        with open(path, "rb") as f:
+            return scene_from_png(f.read())
+    except OSError:
+        return None
+
+
+_IMG_TAG = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_SRC_ATTR = re.compile(r"\bsrc\s*=\s*(\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.IGNORECASE)
+
+
+def _src_of(tag: str):
+    m = _SRC_ATTR.search(tag)
+    if not m:
+        return None, None
+    group = 2 if m.group(2) is not None else 3 if m.group(3) is not None else 4
+    return m, group
+
+
+def has_image(field_html: str, name: str) -> bool:
+    for tag in _IMG_TAG.findall(field_html or ""):
+        m, g = _src_of(tag)
+        if m and media_name(_html.unescape(m.group(g))) == name:
+            return True
+    return False
+
+
+def swap_image(field_html: str, old: str, new: str, width: Optional[int]) -> str:
+    """Point every <img> showing ``old`` at ``new`` (and update its width), keeping its other attributes."""
+
+    def fix(match) -> str:
+        tag = match.group(0)
+        m, g = _src_of(tag)
+        if not m or media_name(_html.unescape(m.group(g))) != old:
+            return tag
+        tag = tag[: m.start(g)] + _html.escape(new, quote=True) + tag[m.end(g) :]
+        if width:
+            tag = re.sub(
+                r"(\bwidth\s*=\s*[\"']?)\d+(?:\.\d+)?", lambda w: w.group(1) + str(width), tag, count=1, flags=re.IGNORECASE
+            )
+        return tag
+
+    return _IMG_TAG.sub(fix, field_html or "")
+
+
+def _decode_scene(scene_b64: Optional[str]) -> Optional[str]:
+    if not scene_b64:
+        return None
+    try:
+        scene = base64.b64decode(scene_b64).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return scene if _valid_scene(scene) else None
+
+
+class _ZoomFilter(QObject):
+    """Ctrl + wheel and touchpad pinch reach the canvas as zoom (and never zoom the whole page).
+
+    Replaces AnkiWebView.disable_zoom(), which swallowed Ctrl + wheel before the page could see it.
+    Finger pinch on a touch screen is handled by the page itself (touch events pass through)."""
+
+    def __init__(self, run: Callable[[str], None]) -> None:
+        super().__init__()
+        self._run = run
+
+    def eventFilter(self, obj, ev) -> bool:  # noqa: N802
+        try:
+            kind = ev.type()
+            if kind == QEvent.Type.Wheel and (ev.modifiers() & Qt.KeyboardModifier.ControlModifier):
+                dy = ev.angleDelta().y()
+                p = ev.position()
+                if dy:
+                    self._run(f"ankiBridge.zoomBy({math.exp(dy / 120 * 0.25):.5f},{p.x():.1f},{p.y():.1f})")
+                return True
+            if kind == QEvent.Type.NativeGesture:
+                if ev.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                    p = ev.position() if hasattr(ev, "position") else ev.localPos()
+                    self._run(f"ankiBridge.zoomBy({max(0.2, 1 + ev.value()):.5f},{p.x():.1f},{p.y():.1f})")
+                return True  # other native gestures (smart zoom, rotate...) must not zoom the page either
+        except Exception:
+            return False
+        return False
 
 
 def _event_pos(ev):
@@ -199,14 +442,16 @@ class BlackboardWindow(QWidget):
         self._ontop = False
         self._translucent = False  # real see-through window (only when opacity < 100%)
         self._zen_hidden = False  # title bar hidden because the page is in zen mode
+        self._editing: Optional[str] = None  # media file of a saved picture that was reopened for editing
+        self._zoom_filter: Optional[_ZoomFilter] = None
 
         self.setObjectName(GEOM_KEY)
         self.setWindowTitle("Anki-Cali Draw")
         self.resize(int(get_config().get("width", 620)), 640)
 
         self.web = AnkiWebView(parent=self, title="calidraw")
-        if hasattr(self.web, "disable_zoom"):  # keep Ctrl+wheel for the canvas zoom
-            self.web.disable_zoom()
+        # No web.disable_zoom(): it swallows Ctrl + wheel before the page sees it. _ZoomFilter (installed
+        # when the page is ready) turns Ctrl + wheel and touchpad pinch into canvas zoom instead.
         self.web.set_bridge_command(self._on_bridge_cmd, self)
 
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -225,6 +470,7 @@ class BlackboardWindow(QWidget):
         self._zen_shortcut = QShortcut(QKeySequence(), self)
         self._zen_shortcut.activated.connect(self.toggle_zen)
         FAVORITE_LISTENERS.append(self._push_settings)
+        LAYOUT_RESET_LISTENERS.append(self.reset_layout)
 
         self.apply_config()
         self.web.setHtml(self._page_html())
@@ -253,6 +499,7 @@ class BlackboardWindow(QWidget):
             "scale": scale,
             "exportDark": bool(s["export_dark_mode"]),
             "exportBackground": bool(s["export_background"]),
+            **input_settings(),
         }
 
     def _push_settings(self) -> None:
@@ -262,7 +509,7 @@ class BlackboardWindow(QWidget):
     def _page_html(self) -> str:
         """Inline the settings and load the page with setHtml (no web server,
         no URL paths: nothing that can go 'Invalid path')."""
-        settings = {"theme": self._resolve_theme(), **self._js_settings()}
+        settings = {"theme": self._resolve_theme(), "layout": get_bar_layout("board"), **self._js_settings()}
         web = os.path.join(os.path.dirname(__file__), "web")
         with open(os.path.join(web, "board.html"), encoding="utf-8") as f:
             html = f.read()
@@ -358,11 +605,19 @@ class BlackboardWindow(QWidget):
     def _on_bridge_cmd(self, cmd: str) -> Any:
         if cmd == "calidraw:ready":
             self._ready = True
+            self._install_zoom_filter()
             self._flush_queue()
+        elif cmd == "calidraw:editdone":
+            self._set_editing(None)
         elif cmd == "calidraw:hide":
             self.hide_panel()
         elif cmd.startswith("calidraw:toast:"):
             tooltip(cmd[len("calidraw:toast:"):], parent=self)
+        elif cmd.startswith("calidraw:layout:"):
+            try:
+                save_bar_layout("board", json.loads(cmd[len("calidraw:layout:"):]))
+            except ValueError:
+                pass
         elif cmd.startswith("calidraw:zen:"):
             self._set_zen(cmd.endswith(":1"))
         elif cmd.startswith("calidraw:favs:"):
@@ -373,9 +628,38 @@ class BlackboardWindow(QWidget):
         elif cmd.startswith("calidraw:copy:"):
             self._copy_png(cmd[len("calidraw:copy:"):].partition(":")[2])
         elif cmd.startswith("calidraw:save:"):
-            width, _, data = cmd[len("calidraw:save:"):].partition(":")
-            self._save_png_to_card(data, int(width) if width.isdigit() else None)
+            width, _, rest = cmd[len("calidraw:save:"):].partition(":")
+            data, _, scene_b64 = rest.partition(":")
+            self._save_png_to_card(data, int(width) if width.isdigit() else None, _decode_scene(scene_b64))
         return None
+
+    def _install_zoom_filter(self) -> None:
+        if self._zoom_filter is not None:
+            return
+        try:
+            proxy = self.web.focusProxy()
+            if proxy is not None:
+                self._zoom_filter = _ZoomFilter(lambda js: self._run(js))
+                proxy.installEventFilter(self._zoom_filter)
+        except Exception:  # never let this break the board
+            self._zoom_filter = None
+
+    # -- reopening a saved picture --------------------------------------
+    def _save_label(self) -> str:
+        if self._editing:
+            return "Update drawing"
+        return "Insert into note" if self._target is not None else "Save to card"
+
+    def _set_editing(self, filename: Optional[str]) -> None:
+        self._editing = filename
+        self._run(f"ankiBridge.setEditing({json.dumps(bool(filename))})")
+        self._run(f"ankiBridge.setSaveLabel({json.dumps(self._save_label())})")
+
+    def edit_drawing(self, filename: str, scene: str) -> None:
+        """Load a picture's drawing; Save then replaces that picture in the note.
+        Call show_for_reviewer / show_for_editor first."""
+        self._run(f"ankiBridge.editDrawing({json.dumps(scene)})")
+        self._set_editing(media_name(filename))
 
     # ------------------------------------------------------------------
     # Frameless-window resizing (the EDGE-px frame around the web view)
@@ -440,7 +724,7 @@ class BlackboardWindow(QWidget):
     def show_for_reviewer(self) -> None:
         self._target = None
         self._set_on_top(False)
-        self._run(f"ankiBridge.setSaveLabel({json.dumps('Save to card')})")
+        self._set_editing(None)
         self.show_panel()
 
     def show_for_editor(self, editor) -> None:
@@ -448,7 +732,7 @@ class BlackboardWindow(QWidget):
         self._target = (editor, getattr(editor, "currentField", None))
         self._current_cid = None
         self._set_on_top(True)  # the editor is another top-level window
-        self._run(f"ankiBridge.setSaveLabel({json.dumps('Insert into note')})")
+        self._set_editing(None)
         self.show_panel()
 
     def is_reviewer_target(self) -> bool:
@@ -494,6 +778,9 @@ class BlackboardWindow(QWidget):
             self.hide_panel()  # hide, don't destroy: the drawing survives
         event.accept()  # never block Anki from quitting
 
+    def reset_layout(self) -> None:
+        self._run("ankiBridge.resetLayout()")
+
     # -- zen mode -----------------------------------------------------
     def toggle_zen(self) -> None:
         self._run("ankiBridge.toggleZen()")
@@ -511,6 +798,8 @@ class BlackboardWindow(QWidget):
     def destroy_for_good(self) -> None:
         if self._push_settings in FAVORITE_LISTENERS:
             FAVORITE_LISTENERS.remove(self._push_settings)
+        if self.reset_layout in LAYOUT_RESET_LISTENERS:
+            LAYOUT_RESET_LISTENERS.remove(self.reset_layout)
         self._destroying = True
         self.web.cleanup()
         self.close()
@@ -527,6 +816,8 @@ class BlackboardWindow(QWidget):
             return
         previous, self._current_cid = self._current_cid, card_id
         mode = get_config().get("persistence", "clear_on_next")
+        if self._editing:  # a reopened picture belongs to the previous card
+            self._set_editing(None)
 
         if mode == "clear_on_next":
             self.clear()
@@ -569,11 +860,17 @@ class BlackboardWindow(QWidget):
     def _copy_png(self, b64: str) -> None:
         copy_png(b64, self)
 
-    def _save_png_to_card(self, b64: str, width: Optional[int] = None) -> None:
+    def _save_png_to_card(self, b64: str, width: Optional[int] = None, scene: Optional[str] = None) -> None:
+        def updated(new_name: str) -> None:  # the note now shows the new file: the next Update replaces that one
+            if self._editing:
+                self._editing = new_name
+
         if self._target is not None:
-            save_png_to_editor(b64, self._target[0], self._target[1], self, width)
+            save_png_to_editor(
+                b64, self._target[0], self._target[1], self, width, scene=scene, replace=self._editing, on_replaced=updated
+            )
         else:
-            save_png_to_card(b64, self, width)
+            save_png_to_card(b64, self, width, scene=scene, replace=self._editing, on_replaced=updated)
 
 
 def copy_png(b64: str, parent: Optional[QWidget] = None) -> None:
@@ -610,19 +907,52 @@ def _merge(old: str, html: str, position: str) -> str:
     return f"{html}<br>{old}" if position == "start" else f"{old}<br>{html}"
 
 
-def save_png_to_card(b64: str, parent: Optional[QWidget] = None, width: Optional[int] = None) -> None:
-    """Store a base64 PNG in the media folder and put it in a field of the current note."""
+def _replace_in_note(note, old: str, data: bytes, width: Optional[int], prefix: str) -> Optional[tuple]:
+    """Write the new picture and point the note's fields at it. Returns (new file, [fields]) or None
+    if the old picture is no longer in the note. A new file name (not an overwrite) makes every
+    device and every open card show the new version; the old file is left for Tools > Check Media."""
+    names = [f for f in note.keys() if has_image(note[f], old)]
+    if not names:
+        return None
+    filename = mw.col.media.write_data(f"{prefix}{int(time.time())}.png", data)
+    for f in names:
+        note[f] = swap_image(note[f], old, filename, width)
+    return filename, names
+
+
+def save_png_to_card(
+    b64: str,
+    parent: Optional[QWidget] = None,
+    width: Optional[int] = None,
+    scene: Optional[str] = None,
+    replace: Optional[str] = None,
+    on_replaced: Optional[Callable[[str], None]] = None,
+) -> None:
+    """Store a base64 PNG in the media folder and put it in a field of the current note.
+    ``scene`` is stored inside the PNG; with ``replace`` (a media file name) the picture showing that
+    file is updated instead of adding a new one."""
     parent = parent or mw
     card = mw.reviewer.card if mw.state == "review" else None
     if card is None:
         tooltip("No card is being reviewed.", parent=parent)
         return
     try:
-        data = base64.b64decode(b64)
+        data = png_with_scene(base64.b64decode(b64), scene)
     except Exception:
         tooltip("Could not decode the exported image.", parent=parent)
         return
     note = card.note()
+    if replace:
+        done = _replace_in_note(note, replace, data, width, f"cali-draw-{card.id}-")
+        if done:
+            filename, names = done
+            update_note(parent=mw, note=note).success(
+                lambda _changes: tooltip(f'Drawing updated in "{", ".join(names)}".', parent=parent)
+            ).run_in_background()
+            if on_replaced:
+                on_replaced(filename)
+            return
+        tooltip("The original picture is no longer in this note, so the drawing is added as a new picture.", parent=parent)
     field = choose_field(note, parent)
     if field is None:  # cancelled: nothing has been written yet
         return
@@ -636,7 +966,14 @@ def save_png_to_card(b64: str, parent: Optional[QWidget] = None, width: Optional
 
 
 def save_png_to_editor(
-    b64: str, editor, field_idx: Optional[int], parent: Optional[QWidget] = None, width: Optional[int] = None
+    b64: str,
+    editor,
+    field_idx: Optional[int],
+    parent: Optional[QWidget] = None,
+    width: Optional[int] = None,
+    scene: Optional[str] = None,
+    replace: Optional[str] = None,
+    on_replaced: Optional[Callable[[str], None]] = None,
 ) -> None:
     """Insert a base64 PNG into the note shown in a card editor (Add / Edit / Browser).
 
@@ -648,7 +985,7 @@ def save_png_to_editor(
         tooltip("The card editor was closed or has no note selected.", parent=parent)
         return
     try:
-        data = base64.b64decode(b64)
+        data = png_with_scene(base64.b64decode(b64), scene)
     except Exception:
         tooltip("Could not decode the exported image.", parent=parent)
         return
@@ -658,6 +995,18 @@ def save_png_to_editor(
         note = editor.note
         if note is None:
             return
+        if replace:
+            done = _replace_in_note(note, replace, data, width, "cali-draw-")
+            if done:
+                filename, changed = done
+                editor.loadNote(focusTo=note.keys().index(changed[0]))
+                if note.id:
+                    update_note(parent=editor.widget, note=note).run_in_background()
+                tooltip(f'Drawing updated in "{", ".join(changed)}".', parent=parent)
+                if on_replaced:
+                    on_replaced(filename)
+                return
+            tooltip("The original picture is no longer in this note, so the drawing is added as a new picture.", parent=parent)
         names = note.keys()
         if field_idx is not None and 0 <= field_idx < len(names):
             idx = field_idx

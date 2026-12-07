@@ -43,7 +43,8 @@ original = Path.home() / "AppData/Roaming/Anki2/addons21/1205964508"
 if original.is_dir():
     shutil.copytree(original, BASE / "addons21/1205964508", dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("meta.json", "__pycache__", "user_files"))
-    (BASE / "addons21/1205964508/meta.json").write_text('{"mod": 1794405980}')
+    original_mod = json.loads((original / "meta.json").read_bytes())["mod"]
+    (BASE / "addons21/1205964508/meta.json").write_text(json.dumps({"mod": original_mod}))
 
 aqt.AnkiApp.KEY = "Anki-Cali-Draw-Plus-Dev-20261126"
 
@@ -225,6 +226,138 @@ def native_wheel_zoom(board):
     wheel(-120)
     until(lambda: js(web, zoom) == 1, "native Ctrl+wheel zoom back out")
 
+    from aqt.qt import QNativeGestureEvent, QPointingDevice
+
+    pos = QPointF(local)
+    gesture = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture, QPointingDevice.primaryPointingDevice(),
+                                  2, pos, pos, QPointF(target.mapToGlobal(local)), .25, QPointF())
+    QApplication.sendEvent(target, gesture)
+    until(lambda: js(web, zoom) == 1.25, "native touchpad zoom")
+    assert web.zoomFactor() == 1, "touchpad zoomed the web page instead of the canvas"
+    js(web, "ankiBridge.zoomBy(.8, 0, 0)")
+    until(lambda: js(web, zoom) == 1, "reset touchpad test zoom")
+
+
+def text_workflow(mw, board):
+    from unittest.mock import patch
+
+    from anki_cali_draw_plus import drawing_clipboard as clip
+    from anki_cali_draw_plus.drawing_media import load_clipboard_svg
+
+    original = js(board.web, "ankiBridge.dump()")
+    text = "x < y & 中文\nsecond line"
+    clipboard = MemoryClipboard()
+    try:
+        js(board.web, """(() => {
+            ankiBridge.load('');
+            dispatchEvent(new KeyboardEvent('keydown',{key:'t'}));
+            const c=document.getElementById('top');
+            c.dispatchEvent(new PointerEvent('pointerdown',{pointerId:740,pointerType:'mouse',
+                clientX:210,clientY:180,button:0,buttons:1,bubbles:true}));
+        })()""")
+        assert js(board.web, "document.activeElement.matches('textarea.ad-text')")
+        js(board.web, f"document.activeElement.value={json.dumps(text)}")
+        js(board.web, """document.activeElement.dispatchEvent(new KeyboardEvent(
+            'keydown',{key:'Enter',ctrlKey:true,bubbles:true}))""")
+        stroke = json.loads(js(board.web, "ankiBridge.dump()"))[0]
+        assert stroke["t"] == "text" and stroke["s"] == text and stroke["fs"] > 0
+        with patch.object(clip, "_clipboard", return_value=clipboard):
+            js(board.web, whole("Copy"))
+            mime = until(clipboard.mimeData, "copy text with editable SVG")
+            svg = bytes(mime.data(clip.DRAWING_MIME))
+            assert mime.hasImage() and svg.count(b"<text ") == 2 and b"&lt; y &amp;" in svg
+            model = json.loads(load_clipboard_svg(svg)[1])
+            assert model[0]["s"] == text
+            js(board.web, "ankiBridge.load('')")
+            js(board.web, "dispatchEvent(new KeyboardEvent('keydown',{key:'v',ctrlKey:true}))")
+            until(lambda: text in (json.loads(js(board.web, "ankiBridge.dump()") or "[]") or [{}])[0].get("s", ""),
+                  "editable text pasted into the board")
+    finally:
+        js(board.web, f"ankiBridge.load({json.dumps(original)});dispatchEvent(new KeyboardEvent('keydown',{{key:'p'}}))")
+
+
+def upstream_png_review(mw, addon):
+    import importlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from aqt.qt import QBuffer, QIODevice, QImage, QInputDialog, QMenu, QUrl
+    from anki_cali_draw_plus import drawing_clipboard as clip
+    from anki_cali_draw_plus.drawing_media import drawing_refs, read_scene, read_png
+
+    col = mw.col
+    original_addon = importlib.import_module("1205964508.blackboard")
+    image = QImage(160, 80, QImage.Format.Format_ARGB32)
+    image.fill(0xFFFFFFFF)
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    assert image.save(buffer, "PNG")
+    text = {"t": "text", "c": "#102030", "fs": 16, "p": [[30, 20]], "s": "Upstream 1.8\n文字"}
+    payload = original_addon.png_with_scene(bytes(buffer.data()), json.dumps({"app":"anki-cali-draw","v":1,"els":[text]}))
+    old = col.media.write_data(f"cali-draw-{time.time_ns()}.png", payload)
+    deck = col.decks.id("Cali Plus Test")
+    note = col.new_note(col.models.by_name("Basic"))
+    note["Front"] = f'PNG test <img src="{old}" width="80">'
+    note["Back"] = f'Second <img src="{old}" width="75">'
+    col.add_note(note, deck)
+    mw.col.decks.select(deck)
+    mw.moveToState("review")
+    reviewer = mw.reviewer
+    reviewer.card = note.cards()[0]
+    reviewer._showQuestion()
+    until(lambda: js(reviewer.web, f'Array.from(document.images).some(i=>i.src.endsWith("{old}")&&i.complete&&i.naturalWidth>0)'),
+          "upstream PNG is shown in review")
+
+    menu = QMenu()
+    request = SimpleNamespace(mediaUrl=lambda: QUrl(mw.serverURL() + old))
+    with patch.object(reviewer.web, "lastContextMenuRequest", return_value=request):
+        addon._reviewer_drawing_menu(reviewer.web, menu)
+    assert [action.text() for action in menu.actions()] == ["Edit drawing with Plus"]
+    with patch.object(QInputDialog, "getItem", side_effect=lambda _p,_t,_l,choices,*_: (choices[0],True)):
+        menu.actions()[0].trigger()
+        board = until(lambda: addon._editor_board and addon._editor_board.isVisible() and
+                      addon._editor_board._target.drawing.filename == old and addon._editor_board, "PNG opened from reviewer")
+    assert json.loads(js(board.web, "ankiBridge.dump()"))[0]["s"] == text["s"]
+    updated_text = {**text,"s":"Plus 更新 <&"}
+    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text]))})")
+    js(board.web, whole("Update drawing"))
+    def changed():
+        ref = drawing_refs("Front", col.get_note(note.id)["Front"])[0]
+        return ref if ref.filename != old else None
+    saved = until(changed, "selected reviewer reference updated")
+    until(lambda: board._target.drawing.filename == saved.filename, "reviewer PNG save acknowledged")
+    assert saved.filename.endswith(".png") and saved.filename.startswith("cali-plus-")
+    assert json.loads(read_scene(col, saved.filename)) == [updated_text]
+    assert json.loads(original_addon.scene_from_png(read_png(col, saved.filename)))["els"][0]["s"] == updated_text["s"]
+    previous = saved.filename
+    updated_text["s"] += " again"
+    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text]))})")
+    js(board.web, whole("Update drawing"))
+    saved = until(lambda: (ref := changed()) and ref.filename != previous and ref, "second save from the same reviewer drawing")
+    until(lambda: board._target.drawing.filename == saved.filename, "second review save acknowledged")
+    assert json.loads(read_scene(col, saved.filename)) == [updated_text]
+    until(lambda: js(reviewer.web, f'Array.from(document.images).some(i=>i.src.endsWith("{saved.filename}"))'),
+          "updated PNG appeared in the reviewer")
+    current = col.get_note(note.id)
+    assert 'width="80"' in current["Front"] and old in current["Back"]
+    board.hide_panel()
+
+    browser = real_editor(col, current)
+    try:
+        menu = QMenu()
+        request = SimpleNamespace(mediaUrl=lambda: QUrl(mw.serverURL() + saved.filename))
+        with patch.object(browser.editor.web, "lastContextMenuRequest", return_value=request):
+            addon._editor_drawing_menu(browser.editor.web, menu)
+        assert [action.text() for action in menu.actions()] == ["Edit drawing with Plus", "Copy editable drawing"]
+        clipboard = MemoryClipboard()
+        with patch.object(clip, "_clipboard", return_value=clipboard):
+            menu.actions()[1].trigger()
+            mime = until(clipboard.mimeData, "PNG edit metadata copied")
+            assert mime.hasImage() and mime.hasFormat(clip.DRAWING_PNG_MIME)
+    finally:
+        browser.close()
+    return saved.filename
+
 
 def review_tools(mw, addon, note):
     from unittest.mock import patch
@@ -276,6 +409,7 @@ def review_tools(mw, addon, note):
         mime = until(clipboard.mimeData, "review blackboard clipboard image")
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
     native_wheel_zoom(board)
+    text_workflow(mw, board)
     board.web.eval((ROOT / "tests/marquee_navigation.js").read_text())
     marquee = until(lambda: js(board.web, "window.marqueeNavigationCheck || null"), "marquee edge and wheel navigation")
     assert marquee == "ok", marquee
@@ -549,7 +683,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.14"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.1.15"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -879,10 +1013,11 @@ def run():
             add_mode(mw, add_on)
             review_tools(mw, add_on, actual)
             tall_drawing_in_preview_and_review(mw)
+            png = upstream_png_review(mw, add_on)
             media_cleanup(mw, col.get_note(note.id))
             if endpoint := os.environ.get("CALI_PLUS_TEST_SYNC_URL"):
                 media_cleanup_sync(mw, note.id, endpoint)
-            fixture.write_text(json.dumps({**original, "updated": changed.filename}))
+            fixture.write_text(json.dumps({**original, "updated": changed.filename, "png": png}))
         else:
             github_update(mw, add_on)
         (TEST / f"{STAGE}.result").write_text("PASS", encoding="utf-8")

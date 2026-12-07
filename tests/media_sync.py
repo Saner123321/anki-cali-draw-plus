@@ -37,13 +37,16 @@ def sync_media(col, auth):
 
 def main():
     fixture = json.loads((TEST / "fixture.json").read_text())
-    before, after = fixture["saved"], fixture["updated"]
+    before, after, png = fixture["saved"], fixture["updated"], fixture.get("png")
+    names = (before, after, png) if png else (before, after)
     source = Collection(str(SOURCE))
     try:
         fields = source.get_note(fixture["nid"]).fields
-        media = {name: (Path(source.media.dir()) / name).read_bytes() for name in (before, after)}
+        media = {name: (Path(source.media.dir()) / name).read_bytes() for name in names}
     finally:
         source.close()
+    if png:
+        fields[0] += f'<br><img src="{png}">'
     with tempfile.TemporaryDirectory(dir=TEST, ignore_cleanup_errors=True) as run_dir:
         root = Path(run_dir)
         with socket.socket() as address:
@@ -69,6 +72,8 @@ def main():
                     note = sender.new_note(sender.models.by_name("Basic"))
                     note["Front"], note["Back"] = fields[0], fields[1].replace(after, before)
                     assert sender.media.write_data(before, media[before]) == before
+                    if png:
+                        assert sender.media.write_data(png, media[png]) == png
                     sender.add_note(note, sender.decks.id("Cali Plus Sync Test"))
                     sender_auth = sender.sync_login(USER, password, endpoint)
                     full_sync(sender, sender_auth, True)
@@ -89,14 +94,14 @@ def main():
                             client.sync_collection(auth, sync_media=False)
                             sync_media(client, auth)
                         assert receiver.get_note(note.id).fields == fields
-                        for name in (before, after):
+                        for name in names:
                             assert (Path(receiver.media.dir()) / name).read_bytes() == media[name]
                         assert not receiver.media.check().missing
                     finally:
                         receiver.close()
                 finally:
                     sender.close()
-                print("PASS: Full sync and incremental edit transferred the note and both SVGs byte for byte", flush=True)
+                print("PASS: Full sync and incremental edit transferred the note and its drawing files byte for byte", flush=True)
                 if "--android" in sys.argv:
                     status_file = TEST / "android" / "sync-endpoint.json"
                     status_file.write_text(json.dumps({"port": port, "user": USER, "password": password}))

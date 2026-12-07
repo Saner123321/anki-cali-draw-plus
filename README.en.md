@@ -13,12 +13,13 @@ Thanks to the original author for developing and sharing the add-on. [Original a
 - **Editable SVG strokes.** Reopen a drawing after inserting it into a card to select, move, or erase individual strokes and keep drawing.
 - **Copy and paste editable ink.** Copy a selection or a whole canvas and keep editing the strokes after pasting into another canvas or Anki note.
 - **Pen cursor and remembered thickness.** Change the cursor shape and size, or hide it. The canvas remembers the last pen thickness you selected.
+- **Editable text and original drawing support.** Type on the blackboard or review overlay. Reopen Plus drawings and original Anki-Cali Draw 1.8.0 editable PNGs.
 
 ## Install and use
 
 1. Download the `.ankiaddon` file, choose **Tools → Add-ons → Install from file**, then restart Anki. The local add-on ID is `anki_cali_draw_plus`. The same package works with x64 and ARM64 builds of Anki. On a Windows ARM tablet, use the official **Windows 11 (ARM)** build. [Latest Plus release](https://github.com/Saner123321/anki-cali-draw-plus/releases/latest) · [Official Anki downloads](https://apps.ankiweb.net/)
 2. In the Add, Edit, or Browse window, click the blackboard icon with an **Anki-Cali Draw Plus** tooltip. Choose **Insert into note** to save the drawing to a field. In the Add window, press **Add** to save the note itself.
-3. To edit a saved drawing, click the toolbar icon labeled **Reopen a saved drawing**. If the note has multiple drawings, choose one by its field and position. Click **Update drawing** to save it in place.
+3. Right-click a saved drawing in the editor or reviewer and choose **Edit drawing with Plus**. The editor's **Reopen a saved drawing** toolbar button also lists drawings in the note. If an image is referenced more than once, choose which occurrence to update.
 4. Under **Tools → Anki-Cali Draw Plus → Settings… → Drawing**, choose a crosshair, dot, hollow circle, or hidden cursor. You can also adjust cursor size and pressure sensitivity. On a touchscreen without a stylus, choose **Draw with a finger**.
 
 The blackboard title bar has controls for settings, minimize, maximize or restore, and close. Use the same toolbar button to restore a minimized blackboard and keep drawing. Settings opens above the blackboard. The blackboard opens by default on the right half of the screen containing the window that launched it. Change this under **Settings → Blackboard → Opens**.
@@ -31,10 +32,12 @@ Use **Ctrl+wheel** (**Cmd+wheel** on Mac) or pinch to zoom at any time on the bl
 
 Under **Settings → General → Interface language**, choose **Follow Anki**, **English**, or **简体中文**. By default, Plus uses Simplified Chinese when Anki is set to Chinese and English otherwise. Saving applies the language to open blackboards and preserves their drawings.
 
+Choose **T** to add text. Press Enter for a new line, and Ctrl+Enter or Esc to finish. Double-click a text object with the selection tool to edit it. On the blackboard, T and 9 also select the text tool.
+
 ### Copy and paste strokes
 
 - On the blackboard, press `Ctrl+C` or click **Copy** to copy the selected strokes. With nothing selected, this copies the whole drawing. On another Plus blackboard, press `Ctrl+V` or click **Paste editable strokes**. The pasted strokes appear selected in the center of the view, ready to move together or edit individually.
-- Paste into an Anki note field to insert an editable SVG at the caret. To copy a drawing already in a note, right-click it and choose **Copy editable drawing**, then paste it into a blackboard or note field.
+- Paste into an Anki note field to insert an editable image at the caret. To copy a drawing already in a note, right-click it and choose **Copy editable drawing**, then paste it into a blackboard or note field.
 - Other apps that accept pasted images can use the clipboard's image preview. The review annotation toolbar also supports copying and pasting editable strokes and has a separate button to copy the card with its annotations as an image.
 
 ## Using both add-ons and updating Plus
@@ -46,6 +49,8 @@ For Plus updates, choose **Tools → Anki-Cali Draw Plus → Check for updates (
 While reviewing, use `Ctrl+Alt+Shift+E` to open the blackboard or `Ctrl+Alt+Shift+D` to open the on-card annotation overlay. In the overlay, dragging with a finger scrolls the card and its ink together. Pinch-to-zoom is available on the blackboard. `Alt+Shift+Z` toggles the drawing tools.
 
 ## Drawing format and compatibility
+
+Choose editable SVG or PNG for new drawings under **Settings → Save to card → Picture → New drawings**. SVG is the default. PNG embeds the drawing model in a raster preview and is also used by the original add-on from 1.8.0. Updating an existing drawing keeps its format.
 
 A note field references an SVG in Anki media through a standard `<img>` tag. The original Canvas drawing routines generate the SVG paths. Versioned JSON inside the file stores world coordinates, raw and smoothed stylus pressure, color, width, and stroke type. The desktop editor reads this JSON to restore editable strokes. Other clients can display the SVG as an ordinary image without the drawing add-on.
 
@@ -59,7 +64,7 @@ In the default touch mode, fingers navigate the canvas. When the stylus touches 
 
 ## Build and maintain the upstream snapshot
 
-Run `python build.py` to create an installable package. The `upstream/ankiweb` branch holds the original 1.3.2 release snapshot, tagged `upstream-1205964508-1794405980`. If a new upstream release appears, import it on that branch, leaving out local `meta.json`, user settings, and caches. Tag the imported version, merge the branch into `main`, resolve any conflicts, and rerun the desktop and sync tests.
+Run `python build.py` to create an installable package. The `upstream/ankiweb` branch holds original release snapshots, starting with 1.3.2. Anki-Cali Draw 1.8.0 is tagged `upstream-1205964508-1796382720`. Import later releases without local `meta.json`, user settings or caches. Adapt the verified upstream changes on `main` and rerun the desktop and sync tests.
 
 To release Plus, update `human_version` in `manifest.json` and add notes for that version to `CHANGELOG.md`. Commit and push the matching `vX.Y.Z` tag. GitHub Actions builds the package and publishes that version's notes on GitHub Releases. Original AnkiWeb updates can be installed separately. Bringing their changes into Plus uses the upstream import process.
 

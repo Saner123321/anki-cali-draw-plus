@@ -14,7 +14,9 @@ shortcut context, so drawing never answers your cards by accident.
 """
 from __future__ import annotations
 
+import base64
 import json
+import math
 import os
 import re
 import sys
@@ -48,7 +50,8 @@ from aqt.utils import askUser, restoreGeom, saveGeom, tooltip
 from aqt.webview import AnkiWebView
 
 from .drawing_clipboard import copy_drawing, paste_strokes
-from .drawing_media import DEFAULT_IMAGE_HTML, MAX_SVG_BYTES, DrawingRef, compact_svg, drawing_refs, media_name
+from .drawing_media import (DEFAULT_IMAGE_HTML, MAX_PNG_BYTES, MAX_SVG_BYTES, DrawingRef, compact_svg,
+                            drawing_refs, embed_png_scene, media_name)
 from .i18n import tr, web_strings
 from .media_cleanup import queue_media_check
 
@@ -77,6 +80,7 @@ DEFAULT_SAVE = {
     "insert_position": "end",  # "end" | "start" | "replace"
     "image_html": DEFAULT_IMAGE_HTML,
     "export_scale": 2,
+    "export_format": "svg",
     "export_dark_mode": False,
     "export_background": True,
 }
@@ -105,6 +109,7 @@ def export_settings() -> dict:
         scale = 1.0
     return {
         "scale": scale,
+        "exportFormat": config["export_format"],
         "exportDark": bool(config["export_dark_mode"]),
         "exportBackground": bool(config["export_background"]),
     }
@@ -219,6 +224,35 @@ class EditorTarget:
             if note is self.note or (note.id and note.id == self.note.id):
                 return note
         return None
+
+
+@dataclass
+class ReviewDrawingTarget:
+    col: Any
+    card_id: int
+    note: Any
+    field: str
+    drawing: DrawingRef
+    editor = None
+
+    def current_note(self):
+        card = mw.reviewer.card if mw.state == "review" and mw.col is self.col else None
+        if card and card.id == self.card_id and card.nid == self.note.id:
+            return card.note()
+        return None
+
+
+class BlackboardWebView(AnkiWebView):
+    def eventFilter(self, obj, event):  # noqa: N802
+        # Adapt upstream's Qt touchpad path. Wheel and touchscreen events still use DOM input.
+        if (event is not None and event.type() == QEvent.Type.NativeGesture
+                and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture):
+            pos = event.position()
+            factor = 1 + event.value()
+            if math.isfinite(factor) and getattr(self.parent(), "_ready", False):
+                self.eval(f"ankiBridge.zoomBy({max(.2, factor):.8f},{pos.x():.3f},{pos.y():.3f})")
+            return True
+        return super().eventFilter(obj, event)
 
 
 class DragBar(QWidget):
@@ -458,7 +492,7 @@ class BlackboardWindow(QWidget):
         self._placement_settings = None
         self._placement_anchor: QRect | None = None
         self._destroying = False
-        self._target: EditorTarget | None = None
+        self._target: EditorTarget | ReviewDrawingTarget | None = None
         self._session = 0
         self._saving = None
         self._switching = False
@@ -469,7 +503,7 @@ class BlackboardWindow(QWidget):
         self.setWindowTitle("Anki-Cali Draw Plus")
         self.resize(int(get_config().get("width", 620)), 640)
 
-        self.web = AnkiWebView(parent=self, title="calidraw")
+        self.web = BlackboardWebView(parent=self, title="calidraw")
         # The canvas consumes Ctrl+wheel in JavaScript. Anki's disable_zoom()
         # would swallow the native event before it reaches the canvas.
         self.web.set_bridge_command(self._on_bridge_cmd, self)
@@ -742,12 +776,18 @@ class BlackboardWindow(QWidget):
         self.show_panel()
 
     def show_for_editor(self, editor, note, field, drawing=None, scene="") -> None:
+        self._open_target(EditorTarget(editor, note, field, drawing), scene)
+
+    def show_review_drawing(self, card, note, drawing, scene) -> None:
+        self._open_target(ReviewDrawingTarget(mw.col, card.id, note, drawing.field, drawing), scene)
+
+    def _open_target(self, target, scene: str) -> None:
         if self._saving or self._switching:
             tooltip(tr("Wait for the current drawing operation to finish."), parent=self)
             return
-        target = EditorTarget(editor, note, field, drawing)
         old = self._target
-        if old and old.editor is editor and old.current_note() is note and old.field == field and old.drawing == drawing:
+        if (old and old.editor is target.editor and old.current_note() is target.note
+                and old.field == target.field and old.drawing == target.drawing):
             self.show_panel()
             return
 
@@ -766,7 +806,8 @@ class BlackboardWindow(QWidget):
             if self._owner() is not old_owner:
                 self._placed = False
             self.show_panel()
-            self._run(f"ankiBridge.beginSession({self._session},{json.dumps(scene)},{json.dumps(drawing is not None)})")
+            image_format = target.drawing.filename.rsplit(".", 1)[-1] if target.drawing else None
+            self._run(f"ankiBridge.beginSession({self._session},{json.dumps(scene)},{json.dumps(image_format)})")
 
         if old:
             self._switching = True
@@ -943,20 +984,28 @@ class BlackboardWindow(QWidget):
             self._saving = None
             if drawing is not None:
                 target.field, target.drawing = drawing.field, drawing
-            self._run(f"ankiBridge.saved({session},{json.dumps(drawing is not None)})")
+            image_format = drawing.filename.rsplit(".", 1)[-1] if drawing else None
+            self._run(f"ankiBridge.saved({session},{json.dumps(drawing is not None)},{json.dumps(image_format)})")
             if message:
                 tooltip(tr(message), parent=self)
 
         try:
-            if len(payload) > MAX_SVG_BYTES + MAX_SVG_BYTES // 2:
-                raise ValueError("The drawing exceeds the maximum SVG size.")
+            if len(payload) > MAX_PNG_BYTES * 4 // 3 + MAX_SVG_BYTES + 4096:
+                raise ValueError("The drawing exceeds the maximum media size.")
             request = json.loads(payload)
             if request["session"] != session or self._switching or col is None:
                 raise ValueError("The drawing target changed. Open the note again before saving.")
             width, whole = request["width"], request["whole"]
             if type(width) is not int or not 1 <= width <= 16384 or type(whole) is not bool:
                 raise ValueError("Invalid drawing size.")
-            data = request["svg"].encode("utf-8")
+            strokes = None
+            if "png" in request:
+                data = base64.b64decode(request["png"], validate=True)
+                strokes = request["strokes"]
+                if not isinstance(strokes, list):
+                    raise ValueError("Invalid drawing stroke list.")
+            else:
+                data = request["svg"].encode("utf-8")
             cfg = save_config()
         except (ValueError, KeyError, AttributeError, TypeError, RecursionError) as exc:
             done(str(exc))
@@ -974,7 +1023,7 @@ class BlackboardWindow(QWidget):
                 current = current_col.get_note(nid)
                 if field not in current or (old_html is not None and current[field] != old_html):
                     raise ValueError("The note field changed while saving. Reopen the drawing and try again.")
-                result = write_drawing(current_col, current, field, data, width, cfg, ref)
+                result = write_drawing(current_col, current, field, data, width, cfg, ref, strokes)
                 return current_col.update_note(current)
 
             def saved(_changes=None) -> None:
@@ -984,7 +1033,12 @@ class BlackboardWindow(QWidget):
                     visible_note = target.current_note() if target else None
                     if visible_note is not None and field in visible_note and visible_note[field] == old_html:
                         visible_note[field] = result[0]
-                        target.editor.loadNote()
+                        if target.editor is not None:
+                            target.editor.loadNote()
+                    if isinstance(target, ReviewDrawingTarget) and visible_note is not None:
+                        # CollectionOp marks the reviewer dirty after this success callback.
+                        # Refresh the displayed question or answer even while the board has focus.
+                        QTimer.singleShot(0, lambda: target.current_note() is not None and mw.reviewer.refresh_if_needed())
                 finally:
                     done(tr('Drawing saved to "{field}".', field=field), result[1] if target and (whole or ref) else None)
 
@@ -993,7 +1047,7 @@ class BlackboardWindow(QWidget):
                     lambda exc: done(tr("Could not save the drawing: {error}", error=tr(str(exc))))
                 ).run_in_background(initiator=target.editor if target else None)
             else:
-                result = write_drawing(col, note, field, data, width, cfg, ref)
+                result = write_drawing(col, note, field, data, width, cfg, ref, strokes)
                 # Add mode owns the unsaved note and persists it when Add is pressed.
                 queue_media_check(result[1].filename, ref.filename if ref else "")
                 if target:
@@ -1012,6 +1066,14 @@ class BlackboardWindow(QWidget):
                 persist(note, field)
             else:
                 done("" if not field else "The review card changed.")
+            return
+
+        if isinstance(target, ReviewDrawingTarget):
+            note = target.current_note()
+            if note is None or mw.col is not col:
+                done("The review card changed.")
+            else:
+                persist(note, target.field, note[target.field])
             return
 
         def flushed() -> None:
@@ -1073,8 +1135,8 @@ def _merge(old: str, html: str, position: str) -> str:
     return f"{html}<br>{old}" if position == "start" else f"{old}<br>{html}"
 
 
-def write_drawing(col, note, field, data, width, cfg, ref=None) -> tuple[str, DrawingRef]:
-    data = compact_svg(data)
+def write_drawing(col, note, field, data, width, cfg, ref=None, strokes=None) -> tuple[str, DrawingRef]:
+    data = compact_svg(data) if strokes is None else embed_png_scene(data, strokes, width)
     filename = media_name(data)
     old = note[field]
     if ref:

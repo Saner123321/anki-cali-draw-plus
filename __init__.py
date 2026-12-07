@@ -18,7 +18,7 @@ from aqt.utils import tooltip
 
 from .annotation import AnnotationOverlay
 from .blackboard import BlackboardWindow, get_config
-from .drawing_clipboard import editor_copy_action, editor_paste_mime
+from .drawing_clipboard import context_drawing_name, editor_copy_action, editor_paste_mime
 from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
 from .i18n import tr
 from .media_cleanup import cleanup_after_media_sync, cleanup_menu, cleanup_previous_session
@@ -95,7 +95,7 @@ def open_from_editor(editor) -> None:
     _show_editor_board(editor, note, field)
 
 
-def edit_from_editor(editor) -> None:
+def edit_from_editor(editor, filename=None) -> None:
     note = getattr(editor, "note", None)
     col = mw.col
     if note is None or col is None:
@@ -105,17 +105,9 @@ def edit_from_editor(editor) -> None:
     def open_drawing() -> None:
         if mw.col is not col or editor.note is not note or getattr(editor, "web", None) is None:
             return
-        refs = [ref for field in note.keys() for ref in drawing_refs(field, note[field])]
-        if not refs:
-            tooltip(tr("This note has no editable Cali Draw Plus drawings."), parent=editor.widget)
+        ref = _choose_drawing(note, editor.widget, filename)
+        if ref is None:
             return
-        ref = refs[0]
-        if len(refs) > 1:
-            labels = [f"{i+1}. {ref.field} ({ref.filename[10:18]})" for i, ref in enumerate(refs)]
-            chosen, ok = QInputDialog.getItem(editor.widget, NAME, tr("Open which drawing?"), labels, 0, False)
-            if not ok:
-                return
-            ref = refs[labels.index(chosen)]
         def still_open():
             return mw.col is col and editor.note is note and getattr(editor, "web", None) is not None
 
@@ -123,21 +115,76 @@ def edit_from_editor(editor) -> None:
             if scene is not None and still_open() and ref in drawing_refs(ref.field, note[ref.field]):
                 _show_editor_board(editor, note, ref.field, ref, scene)
 
-        def failed(exc):
-            if still_open():
-                tooltip(tr(str(exc)), parent=editor.widget)
-
-        QueryOp(parent=mw, op=lambda current: read_scene(current, ref.filename) if current is col else None,
-                success=loaded).failure(failed).run_in_background()
+        _load_drawing(col, ref.filename, editor.widget, still_open, loaded)
 
     editor.call_after_note_saved(open_drawing)
 
 
-def _show_editor_board(editor, note, field, drawing=None, scene="") -> None:
+def _choose_drawing(note, parent, filename=None):
+    refs = [ref for field in note.keys() for ref in drawing_refs(field, note[field])
+            if filename is None or ref.filename == filename]
+    if not refs:
+        tooltip(tr("This note has no matching Cali Draw drawings."), parent=parent)
+        return None
+    if len(refs) == 1:
+        return refs[0]
+    labels = [f"{i+1}. {ref.field} ({ref.filename.split('-', 2)[-1][:12]})" for i, ref in enumerate(refs)]
+    chosen, ok = QInputDialog.getItem(parent, NAME, tr("Open which drawing?"), labels, 0, False)
+    return refs[labels.index(chosen)] if ok else None
+
+
+def _load_drawing(col, filename, parent, still_open, loaded) -> None:
+    def failed(exc):
+        if still_open():
+            tooltip(tr(str(exc)), parent=parent)
+
+    QueryOp(parent=mw, op=lambda current: read_scene(current, filename) if current is col else None,
+            success=loaded).failure(failed).run_in_background()
+
+
+def _drawing_editor() -> BlackboardWindow:
     global _editor_board
     if _editor_board is None:
         _editor_board = BlackboardWindow(on_toggle=lambda: _editor_board.hide_panel(), on_settings=open_settings)
-    _editor_board.show_for_editor(editor, note, field, drawing, scene)
+    return _editor_board
+
+
+def _show_editor_board(editor, note, field, drawing=None, scene="") -> None:
+    _drawing_editor().show_for_editor(editor, note, field, drawing, scene)
+
+
+def _edit_review_drawing(web, filename) -> None:
+    col, card = mw.col, mw.reviewer.card
+    if col is None or mw.state != "review" or not card:
+        return
+    note = card.note()
+    ref = _choose_drawing(note, web, filename)
+    if ref is None:
+        return
+
+    def still_open():
+        current = mw.reviewer.card
+        return mw.col is col and mw.state == "review" and current is not None and current.id == card.id
+
+    def loaded(scene):
+        if scene is not None and still_open():
+            current = col.get_note(note.id)
+            if ref in drawing_refs(ref.field, current[ref.field]):
+                _drawing_editor().show_review_drawing(card, current, ref, scene)
+
+    _load_drawing(col, filename, web, still_open, loaded)
+
+
+def _editor_drawing_menu(web, menu) -> None:
+    editor = getattr(web, "editor", None)
+    if editor is not None and (filename := context_drawing_name(web)):
+        menu.addAction(tr("Edit drawing with Plus"), lambda: edit_from_editor(editor, filename))
+    editor_copy_action(web, menu)
+
+
+def _reviewer_drawing_menu(web, menu) -> None:
+    if mw.state == "review" and web is mw.reviewer.web and (filename := context_drawing_name(web)):
+        menu.addAction(tr("Edit drawing with Plus"), lambda: _edit_review_drawing(web, filename))
 
 
 def toggle_zen() -> None:
@@ -295,7 +342,7 @@ def _style_card_drawings(web_content, context) -> None:
     if isinstance(context, (Previewer, Reviewer)):
         web_content.head += (
             '<style id="cali-plus-card-images">'
-            'img[src^="cali-plus-"][src$=".svg"],img[src*="/cali-plus-"][src$=".svg"]'
+            'img[src^="cali-plus-"],img[src*="/cali-plus-"]'
             f'{{{DRAWING_DISPLAY_STYLE}}}</style>'
         )
 
@@ -371,7 +418,9 @@ def _setup() -> None:
     if hasattr(gui_hooks, "editor_will_process_mime"):
         gui_hooks.editor_will_process_mime.append(editor_paste_mime)
     if hasattr(gui_hooks, "editor_will_show_context_menu"):
-        gui_hooks.editor_will_show_context_menu.append(editor_copy_action)
+        gui_hooks.editor_will_show_context_menu.append(_editor_drawing_menu)
+    if hasattr(gui_hooks, "webview_will_show_context_menu"):
+        gui_hooks.webview_will_show_context_menu.append(_reviewer_drawing_menu)
     gui_hooks.webview_will_set_content.append(_style_toolbar)
     gui_hooks.webview_will_set_content.append(_style_card_drawings)
     gui_hooks.webview_did_receive_js_message.append(_overlay.on_js_message)

@@ -24,6 +24,7 @@ let live=true,zenHidden=false,busyTimer=null,shown=false;
 C.installTips(wrap);
 
 const D=C.engine({base:$("base"),top:top,ring:$("ring"),view:{x:0,y:0,z:1},docMode:true,S:S,inkDark:"#f2f2f2",
+  textHost:wrap,textLabel:()=>tr("Drawing text"),
   isDark:()=>wrap.classList.contains("dark"),
   accent:()=>getComputedStyle(wrap).getPropertyValue("--ac").trim(),
   hooks:{sel:onSel,busy:onBusy}});
@@ -45,8 +46,8 @@ function setLive(v){D.endInput();live=v;top.classList.toggle("live",v);modeBtn.c
 sep();
 const tb={};
 function setTool(t){D.setTool(t);for(const k in tb)tb[k].classList.toggle("on",k===t);if(!live)setLive(true)}
-[["select","Select / move / resize / rotate"],["pen","Pen"],["hl","Highlighter"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"]]
- .forEach(([t,h])=>tb[t]=btn(svg(t==="select"?P.move:P[t]),h,()=>setTool(t)));
+[["select","Select / move / resize / rotate"],["pen","Pen"],["hl","Highlighter"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["text","Text"]]
+ .forEach(([t,h])=>tb[t]=btn(t==="text"?"T":svg(t==="select"?P.move:P[t]),h,()=>setTool(t)));
 sep();
 
 /* colours: ink + 5 favourites + spectrum */

@@ -169,10 +169,12 @@ class SettingsDialog(QDialog):
         self.pressure_strength.setRange(0, 100)
         self.pressure_strength.setSuffix(" %")
         self.pressure_on.toggled.connect(self.pressure_strength.setEnabled)
-        self.touch_mode = _combo([("Pan / pinch", "pan"), ("Draw with a finger", "ink")])
-        self.cursor_shape = _combo([("Crosshair", "cross"), ("Dot", "dot"), ("Hollow circle", "ring"), ("Hidden", "hidden")])
+        self.touch_mode = _combo([("Pan / pinch", "pan"), ("Draw until a pen is used", "auto"),
+                                  ("Draw with a finger", "ink")])
+        self.cursor_shape = _combo([("Crosshair", "cross"), ("Dot", "dot"), ("Hollow circle", "ring"),
+                                    ("Follow pen width", "tip"), ("System arrow", "arrow"), ("Hidden", "hidden")])
         self.cursor_size = QSpinBox()
-        self.cursor_size.setRange(6, 48)
+        self.cursor_size.setRange(6, 96)
         self.cursor_size.setSuffix(" px")
         self.zen_mode = _combo(
             [
@@ -237,9 +239,11 @@ class SettingsDialog(QDialog):
         self.scale.setToolTip(tr("1x = as drawn on the blackboard, 2x = twice as large on the card ..."))
         self.bg = QCheckBox(tr("Include a background (otherwise transparent)"))
         self.dark_export = QCheckBox(tr("Dark background and light ink"))
+        self.image_format = _combo([("Editable SVG (vector)", "svg"), ("Editable PNG (raster)", "png")])
         form.addRow(tr("Insert:"), self.insert_pos)
+        form.addRow(tr("New drawings:"), self.image_format)
         form.addRow(tr("Size on card:"), self.scale)
-        form.addRow(_hint("1x = the size you drew it, 2x = twice as large, up to 8x. Pictures are always saved sharp; very wide ones may still be limited by your card template's own width rules."))
+        form.addRow(_hint("1x is the size you drew it. Existing drawings keep their file format when updated."))
         form.addRow(self.bg)
         form.addRow(self.dark_export)
         outer.addWidget(fmt)
@@ -305,6 +309,7 @@ class SettingsDialog(QDialog):
             self.field.addItem(target, target)
         _select(self.field, target)
         _select(self.insert_pos, save["insert_position"])
+        _select(self.image_format, save["export_format"])
         self.scale.setValue(float(save["export_scale"]))
         self.bg.setChecked(bool(save["export_background"]))
         self.dark_export.setChecked(bool(save["export_dark_mode"]))
@@ -320,6 +325,7 @@ class SettingsDialog(QDialog):
             target_field=self.field.currentData() or "",
             insert_position=self.insert_pos.currentData(),
             export_scale=self.scale.value(),
+            export_format=self.image_format.currentData(),
             export_background=self.bg.isChecked(),
             export_dark_mode=self.dark_export.isChecked(),
         )

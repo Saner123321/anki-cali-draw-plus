@@ -1,7 +1,9 @@
 import json
+import struct
 import unittest
+import zlib
 
-from drawing_media import compact_svg, drawing_refs, load_clipboard_svg, load_scene, media_name
+from drawing_media import compact_svg, drawing_refs, embed_png_scene, load_clipboard_svg, load_png_scene, load_scene, media_name
 
 
 def svg(model):
@@ -10,6 +12,23 @@ def svg(model):
 
 
 class DrawingMediaTest(unittest.TestCase):
+    def test_editable_png_keeps_the_raster_and_exact_model(self):
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        base = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", 1, 1, 8, 6, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(b"\0\xff\xff\xff\xff")) + chunk(b"IEND", b""))
+        model = [{"t":"text","c":"#193722","s":"中文\n<&","fs":14.125,"a":.32,"p":[[8.125,9]]},
+                 {"t":"pen","c":"auto","w":2,"pen":True,"ps":.7,"p":[[1,2,.314159,.8]]}]
+        embedded = embed_png_scene(base, model, 31)
+        width, scene = load_png_scene(embedded)
+        self.assertEqual((width, json.loads(scene)), (31, model))
+        self.assertEqual(embedded[:base.index(b"IEND")-4], base[:-12])
+        self.assertTrue(media_name(embedded).endswith(".png"))
+        for invalid in (base, embedded[:-1], embedded.replace(b"anki-cali-draw\0\x01\0", b"anki-cali-draw\0\x00\0", 1)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load_png_scene(invalid)
+
     def test_reload_raw_and_smoothed_pressure(self):
         pen = {"t": "pen", "c": "auto", "w": 3, "p": [[-10, 20, .2, .2], [5, 25, .5, .8]], "pen": True, "ps": .7}
         markup = svg({"version": 1, "strokes": [pen]})

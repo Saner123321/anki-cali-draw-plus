@@ -39,6 +39,17 @@ _NATIVE = {
     "Pressure sensitivity: lines get thicker the harder you press": "启用压感（越用力，笔迹越粗）",
     "Strength:": "压感强度：", "Needs a pressure-sensitive pen. Mouse and finger strokes have a constant width.": "需要支持压感的笔。鼠标和手指书写时线宽固定。",
     "Pan / pinch": "拖动／双指缩放", "Draw with a finger": "手指书写", "Finger input:": "手指操作：",
+    "Draw until a pen is used": "使用触控笔前可用手指书写",
+    "Follow pen width": "随笔宽变化的圆圈", "System arrow": "系统箭头",
+    "New drawings:": "新绘图格式：", "Editable SVG (vector)": "可编辑 SVG（矢量）",
+    "Editable PNG (raster)": "可编辑 PNG（位图）",
+    "1x is the size you drew it. Existing drawings keep their file format when updated.": "1× 为绘制大小。更新已有绘图时会保留原文件格式。",
+    "Edit drawing with Plus": "用 Plus 编辑绘图",
+    "This note has no matching Cali Draw drawings.": "这张笔记没有对应的 Cali Draw 绘图。",
+    "This PNG does not contain editable Cali Draw strokes.": "这张 PNG 没有可编辑的 Cali Draw 笔迹。",
+    "Invalid drawing PNG.": "绘图 PNG 无效。",
+    "Invalid drawing text.": "绘图文字无效。",
+    "The drawing exceeds the maximum media size.": "绘图超过媒体大小上限。",
     "Crosshair": "十字", "Dot": "圆点", "Hollow circle": "空心圆", "Hidden": "隐藏",
     "Pen cursor:": "笔尖光标：", "Cursor size:": "光标大小：",
     "Zen mode:": "专注模式：", "Zen shortcut:": "专注模式快捷键：",
@@ -107,6 +118,7 @@ _NATIVE = {
 }
 
 _WEB = {
+    "Text": "文字", "Drawing text": "绘图文字",
     "Select / move / resize / rotate": "选取／移动／缩放／旋转",
     "Pen": "画笔", "Highlighter": "荧光笔", "Line": "直线", "Arrow": "箭头", "Rectangle": "矩形", "Ellipse": "椭圆",
     "Eraser": "橡皮擦", "Pan": "拖动画布", "Undo": "撤销", "Redo": "重做",

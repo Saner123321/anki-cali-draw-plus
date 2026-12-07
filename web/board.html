@@ -54,6 +54,7 @@ const ring=C.el("div","ad-ring");document.body.appendChild(ring);
 
 let saveBase="Save to card",zenHidden=S.zen==="toggle",busyTimer=null;
 const D=C.engine({base:$("base"),gpu:$("gpu"),live:$("live"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,
+  textLabel:()=>tr("Drawing text"),
   isDark:()=>document.body.classList.contains("dark"),
   accent:()=>getComputedStyle(document.body).getPropertyValue("--ac").trim(),
   hooks:{sel:onSel,busy:onBusy,zoom:updateZoomUI}});
@@ -67,7 +68,8 @@ function toast(m){const t=$("toast");t.textContent=tr(m);t.classList.add("show")
 const tbtn={};
 function setTool(t){D.setTool(t);for(const k in tbtn)tbtn[k].classList.toggle("on",k===t)}
 [["select","Select / move / resize / rotate"],["pen","Pen"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["hand","Pan"]]
- .forEach(([t,h])=>tbtn[t]=btn($("tools"),svg(t==="hand"?P.hand:P[t]),h,()=>setTool(t)));
+ .concat([["text","Text"]])
+ .forEach(([t,h])=>tbtn[t]=btn($("tools"),t==="text"?"T":svg(t==="hand"?P.hand:P[t]),h,()=>setTool(t)));
 sep($("tools"));
 btn($("tools"),svg(P.undo),"Undo",D.undo);
 btn($("tools"),svg(P.redo),"Redo",D.redo);
@@ -103,7 +105,7 @@ $("props").appendChild(widthControl.el);
 /* ---------- actions ---------- */
 const copyBtn=btn($("acts"),svg(P.copy)+"Copy","Copy editable drawing",copyDrawing,"txt");
 btn($("acts"),svg(P.paste),"Paste editable strokes",()=>send("calidraw:paste:"+session));
-let session=0,editing=false,baseline="",pendingSnapshot=null;
+let session=0,editing=false,boundFormat="",baseline="",pendingSnapshot=null;
 const saveBtn=btn($("acts"),svg(P.save)+"Save to card","Save an editable drawing to the note",saveDrawing,"pri");
 function onSel(n){
   saveBtn.lastChild.nodeValue=n&&!editing?tr("{action} (selection)",{action:tr(saveBase)}):tr(saveBase);
@@ -151,7 +153,7 @@ function onBusy(b){                                   // "hide while writing"
 
 /* ---------- keyboard ---------- */
 addEventListener("keydown",e=>{
-  if(e.target&&e.target.tagName==="INPUT"&&e.target.type!=="range")return;
+  if(e.target&&(e.target.tagName==="TEXTAREA"||(e.target.tagName==="INPUT"&&e.target.type!=="range")))return;
   if(e.code==="Space"){D.setSpace(true);e.preventDefault();return}
   const k=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
   if(mod&&k==="z"){e.preventDefault();e.shiftKey?D.redo():D.undo();return}
@@ -167,7 +169,7 @@ addEventListener("keydown",e=>{
   if(k==="-"){zc(1/1.5);return}
   if(k==="0"){D.zoomAt(innerWidth/2,innerHeight/2,1);return}
   if(k==="f"){D.fit();return}
-  const m={v:"select",p:"pen",l:"line",a:"arrow",r:"rect",o:"ellipse",e:"eraser",h:"hand",8:"select",1:"pen",2:"line",3:"arrow",4:"rect",5:"ellipse",6:"eraser",7:"hand"};
+  const m={v:"select",p:"pen",l:"line",a:"arrow",r:"rect",o:"ellipse",e:"eraser",h:"hand",t:"text",8:"select",1:"pen",2:"line",3:"arrow",4:"rect",5:"ellipse",6:"eraser",7:"hand",9:"text"};
   if(m[k])setTool(m[k]);
 });
 addEventListener("keyup",e=>{if(e.code==="Space")D.setSpace(false)});
@@ -185,7 +187,8 @@ function saveDrawing(){
   D.finish();
   const all=D.list(true),list=D.list(editing);
   if(!list.length&&!editing){toast("Canvas is empty");return}
-  const image=CaliPlusScene.exportSvg(D,list,S);
+  const format=boundFormat||S.exportFormat;
+  const image=format==="png"?CaliPlusScene.exportPng(D,list,S):CaliPlusScene.exportSvg(D,list,S);
   pendingSnapshot=D.dump();saveBtn.disabled=true;
   send("calidraw:save:"+JSON.stringify({session,whole:all.length===list.length,...image}));
 }
@@ -208,19 +211,20 @@ window.ankiBridge={
   },
   setSaveLabel(t){saveBase=t;onSel(D.hasSel?1:0)},
   paste(id,groups){if(id===session){D.paste(groups);setTool("select")}},
-  beginSession(id,scene,isEdit){
-    session=id;editing=isEdit;D.load(scene);D.fit();
+  beginSession(id,scene,format){
+    session=id;editing=!!format;boundFormat=format;D.load(scene);D.fit();
     if(D.view.z>1)D.zoomAt(innerWidth/2,innerHeight/2,1);
     baseline=D.dump();pendingSnapshot=null;saveBtn.disabled=false;
     saveBase=editing?"Update drawing":"Insert into note";onSel(0);
   },
   isDirty(){D.finish();return D.dump()!==baseline},
-  saved(id,bound){
+  saved(id,bound,format){
     if(id!==session)return;
-    if(bound){baseline=pendingSnapshot;editing=true;saveBase="Update drawing"}
+    if(bound){baseline=pendingSnapshot;editing=true;boundFormat=format;saveBase="Update drawing"}
     pendingSnapshot=null;saveBtn.disabled=false;onSel(D.hasSel?1:0);
   },
-  setTheme(t){document.body.classList.toggle("dark",t==="dark");D.redraw()},
+  setTheme(t){document.body.classList.toggle("dark",t==="dark");D.configureInput();D.redraw()},
+  zoomBy(f,x,y){D.zoomAt(x,y,D.view.z*f,true)},
   toggleZen:toggleZen,
   nudge(dy){D.nudge(0,dy)},                             // the title bar was hidden/shown: keep the drawing where it was
   dump:D.dump,load:D.load

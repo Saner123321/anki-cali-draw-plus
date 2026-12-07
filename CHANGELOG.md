@@ -1,5 +1,21 @@
 # 更新日志 · Changelog
 
+## v0.2.0
+
+### 简体中文
+
+- 借鉴 Anki-Cali Draw 1.8.0，在画板和复习批注加入可重新编辑的多行文字。文字可随笔迹移动、缩放、旋转、复制和保存。
+- 编辑和复习时可右键图片，用 Plus 打开自己的绘图或原版 1.8.0 的可编辑 PNG。同一图片有多个引用时可选择要更新的一处。
+- 新绘图可在设置中选择可编辑 SVG 或 PNG。默认用 SVG，旧图更新时沿用原格式。Plus 生成的两种格式都支持同步后清理无引用的旧版本。
+- 增加触摸板原生捏合缩放、随笔宽变化的圆形光标和系统箭头。手指书写模式也可双指导航，另可选用笔后自动将单指切换为平移。
+
+### English
+
+- Adapt Anki-Cali Draw 1.8.0's editable multiline text to Plus blackboards and review annotations. Move, resize, rotate, copy and save text alongside ink.
+- Right-click a drawing in the editor or reviewer to reopen it in Plus. Original 1.8.0 editable PNGs are supported. If the same image appears more than once, choose the reference to update.
+- Choose editable SVG or PNG for new drawings. Existing drawings keep their format on update. Both formats participate in cleanup for obsolete media created by Plus.
+- Add native touchpad pinch zoom, a pen-width cursor ring and system arrow. Two fingers navigate in finger drawing mode, and a new mode switches one finger to panning after the first stylus use.
+
 ## v0.1.15
 
 ### 简体中文

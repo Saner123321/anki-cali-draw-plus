@@ -11,6 +11,7 @@ from aqt.utils import tooltip
 
 from .drawing_media import (DRAWING_NAME, MAX_PNG_BYTES, MAX_SVG_BYTES, clipboard_media_names, compact_svg,
                             load_clipboard_svg, load_png_scene, media_name, read_png, read_scene, read_svg)
+from .editor_preview import original_svg_url
 from .i18n import tr
 from .media_cleanup import queue_media_check
 
@@ -70,7 +71,7 @@ def context_drawing_name(web) -> str | None:
     prefix = mw.serverURL()
     if url.startswith(prefix) and DRAWING_NAME.fullmatch(filename := url[len(prefix):]):
         return filename
-    return None
+    return original_svg_url(url)
 
 
 def editor_copy_action(web, menu) -> None:

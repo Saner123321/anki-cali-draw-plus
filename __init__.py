@@ -20,6 +20,7 @@ from .annotation import AnnotationOverlay
 from .blackboard import BlackboardWindow, get_config
 from .drawing_clipboard import context_drawing_name, editor_copy_action, editor_paste_mime
 from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
+from .editor_preview import install_in_editor, on_editor_preview, register_exports
 from .i18n import tr
 from .media_cleanup import cleanup_after_media_sync, cleanup_menu, cleanup_previous_session
 from .settings import SettingsDialog
@@ -415,6 +416,8 @@ def _setup() -> None:
     gui_hooks.reviewer_will_show_context_menu.append(_add_context_menu)
     gui_hooks.top_toolbar_did_init_links.append(_add_toolbar_links)
     gui_hooks.editor_did_init_buttons.append(_add_editor_button)
+    register_exports()
+    gui_hooks.editor_did_load_note.append(install_in_editor)
     if hasattr(gui_hooks, "editor_will_process_mime"):
         gui_hooks.editor_will_process_mime.append(editor_paste_mime)
     if hasattr(gui_hooks, "editor_will_show_context_menu"):
@@ -424,6 +427,7 @@ def _setup() -> None:
     gui_hooks.webview_will_set_content.append(_style_toolbar)
     gui_hooks.webview_will_set_content.append(_style_card_drawings)
     gui_hooks.webview_did_receive_js_message.append(_overlay.on_js_message)
+    gui_hooks.webview_did_receive_js_message.append(on_editor_preview)
     gui_hooks.state_did_change.append(_on_state_change)
     gui_hooks.profile_will_close.append(_on_profile_close)
     gui_hooks.profile_did_open.append(cleanup_previous_session)

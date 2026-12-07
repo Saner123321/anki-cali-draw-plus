@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.2.1
+
+### 简体中文
+
+- 卡片编辑器在后台为大型 Plus SVG 生成本机位图预览，减少滚动和输入时重复绘制复杂矢量图的开销。卡片保存原 SVG 引用，预览缓存不进入媒体同步。
+- 橡皮擦只重绘受影响的区域。启用 WebGL 时，画板会保留旧纹理直到补绘完成，避免其他笔迹闪烁。
+
+### English
+
+- Anki's note editor uses local bitmap previews of large Plus SVGs to reduce rendering work while scrolling or typing. The note retains the original SVG reference, and the preview cache stays out of media sync.
+- The eraser repaints only affected regions. WebGL keeps the existing textures visible while rebuilding impacted tiles to prevent surviving ink from flashing.
+
 ## v0.2.0
 
 ### 简体中文

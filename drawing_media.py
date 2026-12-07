@@ -201,10 +201,17 @@ _SVG_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 
 def load_clipboard_svg(svg: bytes) -> tuple[int, str]:
     """Validate the restricted SVG written by scene.js before importing clipboard bytes."""
+    root = standalone_svg(svg)
+    return int(root.get("width")), _load_scene(root)
+
+
+def standalone_svg(svg: bytes) -> ElementTree.Element:
+    """Check the visible document before rendering it in a native image reader."""
     if b"<?" in svg:
         raise ValueError("Invalid drawing on the clipboard.")
     root = _svg_root(svg)
-    scene = _load_scene(root)
+    if root.tag != SVG_NS + "svg":
+        raise ValueError("Invalid drawing on the clipboard.")
     children = [node.tag for node in root]
     if children not in ([SVG_NS + "metadata", SVG_NS + "g"],
                         [SVG_NS + "metadata", SVG_NS + "rect", SVG_NS + "g"]):
@@ -231,7 +238,7 @@ def load_clipboard_svg(svg: bytes) -> tuple[int, str]:
     height = root.get("height", "")
     if any(not re.fullmatch(r"[1-9][0-9]{0,4}", size) or int(size) > 16384 for size in (width, height)):
         raise ValueError("Invalid drawing on the clipboard.")
-    return int(width), scene
+    return root
 
 
 def _svg_color(color: str) -> bool:

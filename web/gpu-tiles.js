@@ -71,9 +71,12 @@ window.CaliPlusGpuTiles = (function () {
     const tiles = new Map();
     let scene = null, dark = false, skipped = null, rasterScale = 0, pendingFrame = 0;
 
-    function clear() {
+    function cancelRasterFrame() {
       if (pendingFrame) cancelAnimationFrame(pendingFrame);
       pendingFrame = 0;
+    }
+    function clear() {
+      cancelRasterFrame();
       delete canvas.dataset.rasterPending;
       for (const tile of tiles.values()) {
         if (tile.texture) gl.deleteTexture(tile.texture);
@@ -136,13 +139,29 @@ window.CaliPlusGpuTiles = (function () {
         scene = strokes;
       }
     }
+    function remove(strokes, erased) {
+      if (scene === null || skipped || !rasterScale) return false;
+      cancelRasterFrame();
+      for (const tile of tiles.values()) {
+        const painted = tile.next;
+        if (erased.some(([stroke, index]) => index < painted && touches(tile, stroke))) {
+          // Keep displaying the complete prior texture until its replacement is ready.
+          tile.ctx = null;
+          tile.dirty = false;
+          tile.next = 0;
+        } else {
+          for (const [, index] of erased) if (index < painted) tile.next--;
+        }
+      }
+      scene = strokes;
+      return true;
+    }
     function render(strokes, nextDark, skip, view, dpr, exact) {
       const scale = view.z * dpr;
       const ratio = scale / rasterScale;
       const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .8 || ratio > 1.55;
       if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale) clear();
-      if (pendingFrame) cancelAnimationFrame(pendingFrame);
-      pendingFrame = 0;
+      cancelRasterFrame();
       if (replaceScale) rasterScale = scale;
       scene = strokes;
       dark = nextDark;
@@ -166,9 +185,15 @@ window.CaliPlusGpuTiles = (function () {
           }
           if (tile.next < scene.length) {
             pending = true;
+            if (!tile.texture) continue;
+            gl.bindTexture(gl.TEXTURE_2D, tile.texture);
+          } else if (tile.ctx) {
+            if (!bindTile(tile)) continue;
+          } else {
+            if (tile.texture) gl.deleteTexture(tile.texture);
+            tile.texture = null;
             continue;
           }
-          if (!tile.ctx || !bindTile(tile)) continue;
           gl.uniform4f(box, 2 * (x + tile.x * factor) / w - 1, 1 - 2 * (y + tile.y * factor) / h,
             2 * step / w, -2 * step / h);
           gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -192,7 +217,7 @@ window.CaliPlusGpuTiles = (function () {
       }
       return scale === rasterScale;
     }
-    return {render, append, clear};
+    return {render, append, remove, clear};
   }
   return {create};
 })();

@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEST = ROOT / ".anki-test"
 BASE = TEST / "desktop"
 STAGE = sys.argv[1]
-assert STAGE in ("write", "reopen", "update")
+assert STAGE in ("write", "reopen", "preview", "update")
 sys.path.insert(0, str(ROOT))
 sys.argv = [sys.argv[0], "-b", str(BASE)]
 
@@ -180,6 +180,73 @@ def editor_image(web, filename):
         [...root.querySelectorAll('*')].some(e=>e.shadowRoot && find(e.shadowRoot));
       return find(document);
     })()""")
+
+
+def editor_raster_preview(mw):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from aqt.qt import QUrl
+    from anki_cali_draw_plus.drawing_clipboard import context_drawing_name
+    from anki_cali_draw_plus.drawing_media import DEFAULT_IMAGE_HTML, media_name, read_scene
+
+    external = os.environ.get("CALI_PLUS_LONG_SVG")
+    if external:
+        data = Path(external).read_bytes()
+    else:
+        paths = "".join(f'<path d="M30 {i%2900}L790 {i%2890+1}" stroke="#001122" stroke-width="2"/>'
+                        for i in range(8000))
+        data = ('<svg xmlns="http://www.w3.org/2000/svg" width="925" height="3021" viewBox="0 0 925 3021">'
+                '<metadata id="cali-draw-plus">{"version":1,"strokes":[{"t":"pen","c":"auto","w":2,"p":[[30,40]]}]}</metadata>'
+                f'<g fill="none">{paths}</g></svg>').encode()
+    col = mw.col
+    filename = col.media.write_data(media_name(data), data)
+    note = col.new_note(col.models.by_name("Basic"))
+    note["Front"] = "Dense SVG preview test " + DEFAULT_IMAGE_HTML.format(filename=filename, width=300)
+    note["Back"] = "Editor preview fixture"
+    col.add_note(note, col.decks.id("Cali Plus Test"))
+    browser = real_editor(col, note)
+    try:
+        web = browser.editor.web
+        find = """const name=%s;
+            const find=root=>[...root.querySelectorAll('img')].find(i=>i.src.endsWith('/'+name)) ||
+              [...root.querySelectorAll('*')].flatMap(e=>e.shadowRoot ? [find(e.shadowRoot)] : []).find(Boolean);
+            const img=find(document);""" % json.dumps(filename)
+        def invoke(code):
+            return js(web, f"(() => {{{find} if(!img)return null; {code}}})()")
+        content = until(lambda: invoke("const value=getComputedStyle(img).content; return value.includes('.svg.png')&&value;"),
+                        "editor displays the raster preview")
+        assert invoke("return img.getAttribute('src').endsWith(name)&&img.getAttribute('width')==='300';")
+        url = content[5:-2]
+        until(lambda: invoke(f"return performance.getEntriesByName({json.dumps(url)}).length;"),
+              "editor loaded the local preview")
+        assert invoke("""
+            img.scrollIntoView({block:'end'});
+            img.scrollIntoView({block:'start'});
+            return getComputedStyle(img).content.includes('.svg.png') && img.getBoundingClientRect().height > 400;
+        """)
+        with patch.object(web, "lastContextMenuRequest", return_value=SimpleNamespace(mediaUrl=lambda: QUrl(url))):
+            assert context_drawing_name(web) == filename
+        status = invoke("""
+            const field=img.closest('[contenteditable]');
+            if(!field)return false;
+            field.focus();
+            field.append(document.createTextNode(' Typing with preview active.'));
+            field.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));
+            return true;
+        """)
+        assert status
+        saved = []
+        browser.editor.call_after_note_saved(lambda: saved.append(True))
+        until(lambda: saved, "editor typing with the raster preview serialized")
+        field = col.get_note(note.id)["Front"]
+        assert "Typing with preview active." in field and filename in field and not any(
+            marker in field for marker in ("editor-previews", ".svg.png", "content:url"))
+        assert read_scene(col, filename)
+        assert (Path(col.media.dir()) / filename).read_bytes() == data
+        print(f"Editor preview: {len(data)} SVG bytes with {data.count(b'<path ')} paths; original reference and bytes retained")
+    finally:
+        browser.close()
 
 
 def real_editor(col, note):
@@ -410,6 +477,10 @@ def review_tools(mw, addon, note):
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
     native_wheel_zoom(board)
     text_workflow(mw, board)
+    board.web.eval((ROOT / "tests/erase_navigation.js").read_text())
+    erase = until(lambda: js(board.web, "window.eraseNavigationCheck || null"), "large drawing erase")
+    assert "error" not in erase, erase
+    print("Erase navigation", json.dumps(erase))
     board.web.eval((ROOT / "tests/marquee_navigation.js").read_text())
     marquee = until(lambda: js(board.web, "window.marqueeNavigationCheck || null"), "marquee edge and wheel navigation")
     assert marquee == "ok", marquee
@@ -683,7 +754,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.1.15"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.0"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -1018,6 +1089,8 @@ def run():
             if endpoint := os.environ.get("CALI_PLUS_TEST_SYNC_URL"):
                 media_cleanup_sync(mw, note.id, endpoint)
             fixture.write_text(json.dumps({**original, "updated": changed.filename, "png": png}))
+        elif STAGE == "preview":
+            editor_raster_preview(mw)
         else:
             github_update(mw, add_on)
         (TEST / f"{STAGE}.result").write_text("PASS", encoding="utf-8")

@@ -50,6 +50,8 @@ While reviewing, use `Ctrl+Alt+Shift+E` to open the blackboard or `Ctrl+Alt+Shif
 
 ## Drawing format and compatibility
 
+The note editor caches local bitmap previews of large SVGs for scrolling and typing. The field keeps the original SVG reference so you can reopen the ink for editing. Preview files stay out of Anki media sync.
+
 Choose editable SVG or PNG for new drawings under **Settings → Save to card → Picture → New drawings**. SVG is the default. PNG embeds the drawing model in a raster preview and is also used by the original add-on from 1.8.0. Updating an existing drawing keeps its format.
 
 A note field references an SVG in Anki media through a standard `<img>` tag. The original Canvas drawing routines generate the SVG paths. Versioned JSON inside the file stores world coordinates, raw and smoothed stylus pressure, color, width, and stroke type. The desktop editor reads this JSON to restore editable strokes. Other clients can display the SVG as an ordinary image without the drawing add-on.

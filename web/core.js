@@ -502,7 +502,31 @@ function engine(o){
     if(e.t==="rect")return[[x1,y1],[x2,y1],[x2,y2],[x1,y2],[cx,y1],[x2,cy],[cx,y2],[x1,cy]];
     if(e.t==="ellipse"){const a=[];for(let i=0;i<12;i++){const t=i*Math.PI/6;a.push([cx+Math.cos(t)*(x2-x1)/2,cy+Math.sin(t)*(y2-y1)/2])}return a}
     return[[x1,y1],[cx,cy],[x2,y2]]}
-  function erase(x,y){const k=els.filter(e=>!hit(e,x,y,ER));if(k.length!==els.length){els=k;redraw()}}
+  function erase(x,y){
+    const radius=ER/view.z,erased=[];
+    const remaining=els.filter((stroke,index)=>{
+      if(!intersectsRaster(stroke,x-radius,y-radius,x+radius,y+radius)||!hit(stroke,x,y,ER))return true;
+      erased.push([stroke,index]);
+      return false;
+    });
+    if(!erased.length)return;
+    els=remaining;
+    if(accelerated&&gpu&&gpu.remove(els,erased)){queueView();return}
+    if(!rasterView){redraw();return}
+    const [x0,y0,x1,y1]=bounds(erased.map(([stroke])=>stroke)),s=rasterView.z*dpr;
+    const ox=rasterView.x*dpr,oy=rasterView.y*dpr;
+    const left=Math.max(0,Math.floor(x0*s+ox)-2),top=Math.max(0,Math.floor(y0*s+oy)-2);
+    const right=Math.min(base.width,Math.ceil(x1*s+ox)+2),bottom=Math.min(base.height,Math.ceil(y1*s+oy)+2);
+    if(right<=left||bottom<=top)return;
+    bctx.save();bctx.setTransform(1,0,0,1,0,0);
+    bctx.beginPath();bctx.rect(left,top,right-left,bottom-top);bctx.clip();
+    bctx.clearRect(left,top,right-left,bottom-top);applyView(bctx,rasterView);
+    const dark=isDark();
+    for(const stroke of els){
+      if(intersectsRaster(stroke,(left-ox)/s,(top-oy)/s,(right-ox)/s,(bottom-oy)/s))drawEl(bctx,stroke,dark);
+    }
+    bctx.restore();
+  }
 
   /* ---- transforms (move / resize / rotate). Everything is baked into the points. ---- */
   function toPoly(e){

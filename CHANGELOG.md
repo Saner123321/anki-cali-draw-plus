@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.2.2
+
+### 简体中文
+
+- 减少 Windows 画板拖动标题栏时的卡顿。高频指针输入合并为每帧一次窗口位置更新，松手时使用最终位置，左右半屏吸附照常工作。
+
+### English
+
+- Reduce stutter when dragging the Windows blackboard by its title bar. Merge rapid pointer samples into one move per frame, apply the final position on release, and retain left and right half-screen snapping.
+
 ## v0.2.1
 
 ### 简体中文

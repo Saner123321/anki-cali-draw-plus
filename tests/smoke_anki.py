@@ -583,7 +583,7 @@ def editor_window_controls(board, editor):
 def frame_cursor_and_snap(board):
     from unittest.mock import patch
 
-    from aqt.qt import (QApplication, QEvent, QInputDevice, QMouseEvent, QPoint, QPointF,
+    from aqt.qt import (QApplication, QEvent, QGuiApplication, QInputDevice, QMouseEvent, QPoint, QPointF,
                         QPointingDevice, Qt)
     from anki_cali_draw_plus import blackboard
 
@@ -674,6 +674,29 @@ def frame_cursor_and_snap(board):
             else:
                 assert board.size() == normal.size() and not bar.is_snapped()
                 assert all(strip.isVisible() for strip in board._resize_strips)
+
+        board.move(screen.availableGeometry().center() - QPoint(200, 100))
+        start = board.pos()
+        origin = bar.mapToGlobal(QPoint(140, 12))
+        threshold = QGuiApplication.styleHints().startDragDistance()
+        with patch.object(board, "move", wraps=board.move) as move, \
+             patch.object(windows_snap, "current_target", return_value=None):
+            mouse(bar, QEvent.Type.MouseButtonPress, origin)
+            for dx in range(threshold + 1, threshold + 41):
+                mouse(bar, QEvent.Type.MouseMove, origin + QPoint(dx, 0))
+            assert move.call_count == 1, "only the first sample moves the window immediately"
+            until(lambda: board.pos() == start + QPoint(threshold + 40, 0), "window follows the latest sample")
+            assert move.call_count == 2
+            until(lambda: not bar._move_timer.isActive(), "window catches up to the pointer")
+            mouse(bar, QEvent.Type.MouseMove, origin + QPoint(threshold + 43, 0))
+            mouse(bar, QEvent.Type.MouseMove, origin + QPoint(threshold + 45, 0))
+            assert move.call_count == 3
+            mouse(bar, QEvent.Type.MouseButtonRelease, origin + QPoint(threshold + 48, 0),
+                  buttons=Qt.MouseButton.NoButton)
+            assert board.pos() == start + QPoint(threshold + 48, 0), "release uses the final pointer position"
+            pause(40)
+            assert move.call_count == 4, "no stale movement after release"
+
         assert js(board.web, "ankiBridge.dump()") == scene
     finally:
         bar._end_drag()
@@ -754,7 +777,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.0"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.1"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

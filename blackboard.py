@@ -263,6 +263,12 @@ class DragBar(QWidget):
         self.board = board
         self._press: tuple[QPoint, QPoint] | None = None
         self._drag_offset: QPoint | None = None
+        self._drag_point: QPoint | None = None
+        self._move_timer = QTimer(self)
+        self._move_timer.setSingleShot(True)
+        self._move_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._move_timer.setInterval(16)
+        self._move_timer.timeout.connect(self._update_drag)
         self._snap_target: windows_snap.SnapTarget | None = None
         self._snapped: windows_snap.Bounds | None = None
         self._unsnapped_size = QSize()
@@ -366,17 +372,35 @@ class DragBar(QWidget):
                 offset.setX(round(fraction * self.board.width()))
             self._drag_offset = offset
 
+        # Move the WebEngine window at most once per frame during drag. Keep
+        # only the latest position if pointer events arrive faster than that.
+        self._drag_point = point
+        if not self._move_timer.isActive():
+            self._update_drag()
+
+    def _move_window(self, point: QPoint) -> None:
         screen = QGuiApplication.screenAt(point)
         top_left = point - self._drag_offset
         if screen is not None:
             top_left.setY(max(top_left.y(), screen.availableGeometry().top()))
-        self.board.move(top_left)
-        self._snap_target = windows_snap.current_target(self._snap_target)
-        if self._snap_target is None:
+        if top_left != self.board.pos():
+            self.board.move(top_left)
+
+    def _update_drag(self) -> None:
+        if self._drag_point is None:
+            return
+        point, self._drag_point = self._drag_point, None
+        self._move_timer.start()
+        self._move_window(point)
+        target = windows_snap.current_target(self._snap_target)
+        if target == self._snap_target:
+            return
+        self._snap_target = target
+        if target is None:
             if self._preview is not None:
                 self._preview.hide()
         else:
-            self._show_preview(self._snap_target.bounds)
+            self._show_preview(target.bounds)
 
     def _show_preview(self, bounds: windows_snap.Bounds) -> None:
         if self._preview is None:
@@ -393,7 +417,9 @@ class DragBar(QWidget):
             windows_snap.set_bounds(hwnd, bounds)
 
     def _end_drag(self) -> None:
+        self._move_timer.stop()
         self._press = self._drag_offset = None
+        self._drag_point = None
         self._snap_target = None
         if QWidget.mouseGrabber() is self:
             self.releaseMouse()
@@ -403,7 +429,11 @@ class DragBar(QWidget):
     def mouseReleaseEvent(self, ev) -> None:  # noqa: N802
         if ev.button() != Qt.MouseButton.LeftButton:
             return
-        target = windows_snap.current_target(self._snap_target) if self._drag_offset is not None else None
+        target = None
+        if self._drag_offset is not None:
+            target = windows_snap.current_target(self._snap_target)
+            if target is None:
+                self._move_window(_global_pos(ev))
         self._end_drag()
         if target is not None:
             self.snap_to(target.bounds)

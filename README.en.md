@@ -26,7 +26,7 @@ The blackboard title bar has controls for settings, minimize, maximize or restor
 
 On Windows, drag the blackboard by its title bar to the left or right screen edge and release to fill half the screen. Drag it away to restore its previous size. Under **Settings → Blackboard → Background pattern**, choose **Plain** or **Ruled**. The ruling pans and zooms with the canvas. Saved and copied drawings use the export background setting.
 
-**Use hardware acceleration for the blackboard** is enabled by default under **Settings → Blackboard**. On devices that support WebGL, the blackboard reuses the drawn ink as GPU textures while panning and zooming. It falls back to Canvas when WebGL is unavailable. Uncheck the option to restore standard canvas rendering.
+**Use hardware acceleration for the blackboard** is enabled by default under **Settings → Blackboard**. On devices that support WebGL, the blackboard draws with GPU textures. If WebGL is unavailable or the option is turned off, the blackboard caches ink with Canvas2D. Both modes reuse the drawn ink during finger and wheel panning.
 
 Use **Ctrl+wheel** (**Cmd+wheel** on Mac) or pinch to zoom at any time on the blackboard. The wheel pans the canvas on its own. While dragging a selection marquee, you can also hold the pointer at an edge to pan and include offscreen ink.
 

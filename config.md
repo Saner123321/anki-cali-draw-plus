@@ -14,7 +14,7 @@ Advanced keys (for hand-editing `config.json`):
 - `placement` – `right_half` (default), `beside`, `overlay` or `remember`.
 - `board_opacity` – blackboard opacity from `0.0` (fully transparent) to `1.0` (solid); default `0.4`.
 - `board_paper` – `plain` or `ruled`. Saved and copied drawings use the export background setting.
-- `hardware_acceleration` – defaults to `true`. Use WebGL ink tiles when available, with cached Canvas2D as a fallback. Applies to the blackboard.
+- `hardware_acceleration` – defaults to `true`. Use WebGL ink tiles when available. The blackboard uses cached Canvas2D when WebGL is unavailable or this option is off.
 - `solid_background` – `true` = always solid (100 %), ignoring `board_opacity`.
 - `pressure_enabled`, `pressure_strength` – stylus pressure sensitivity (0-100).
 - `touch_mode` – `pan` (default), `ink` or `auto` (draw with a finger until a stylus is used). Two fingers navigate in each mode. On the annotation overlay, navigation scrolls the card.

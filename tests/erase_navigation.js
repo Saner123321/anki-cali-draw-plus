@@ -29,7 +29,12 @@
       ankiBridge.configure({hardwareAcceleration:enabled});
       if (enabled && base.dataset.renderer !== "webgl") continue;
       ankiBridge.load(JSON.stringify(scene));
-      while (gpu.dataset.rasterPending) await frame();
+      const output = enabled ? gpu : base;
+      const settled = async () => {
+        for (let i = 0; i < 240 && output.dataset.rasterPending; i++) await frame();
+        check(!output.dataset.rasterPending, "erase tiles did not finish");
+      };
+      await settled();
       let deleted = 0;
       if (enabled) {
         gl = gpu.getContext("webgl");
@@ -37,11 +42,13 @@
         gl.deleteTexture = function (texture) { deleted++; return deleteTexture.call(this, texture); };
       }
       function alpha(x, y) {
-        const ratio = devicePixelRatio || 1;
-        if (!enabled) return base.getContext("2d").getImageData(Math.floor(x*ratio), Math.floor(y*ratio), 1, 1).data[3];
-        ankiBridge.nudge(0);
+        if (enabled) ankiBridge.setTheme(document.body.classList.contains("dark") ? "dark" : "light");
+        const transform = new DOMMatrix(getComputedStyle(output).transform);
+        const px = Math.floor((x - transform.e) * output.width / parseFloat(output.style.width));
+        const py = Math.floor((y - transform.f) * output.height / parseFloat(output.style.height));
+        if (!enabled) return base.getContext("2d").getImageData(px, py, 1, 1).data[3];
         const pixel = new Uint8Array(4);
-        gl.readPixels(Math.floor(x*ratio), gpu.height-1-Math.floor(y*ratio), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        gl.readPixels(px, gpu.height - 1 - py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
         return pixel[3];
       }
       check(alpha(40, 60) > 0 && alpha(100, 60) > 0, "eraser fixtures not visible");
@@ -49,12 +56,13 @@
       pointer("pointerdown");
       pointer("pointerup");
       check(JSON.parse(ankiBridge.dump()).length === scene.length-1, "eraser removed the wrong stroke");
+      await frame();
       for (let i=0; i<240; i++) {
         check(alpha(100,60) > 0, "a surviving stroke flashed when a neighbor was erased");
-        if (!gpu.dataset.rasterPending) break;
+        if (!output.dataset.rasterPending) break;
         await frame();
       }
-      check(!gpu.dataset.rasterPending && alpha(40,60) === 0, "the erased stroke stayed on screen");
+      check(!output.dataset.rasterPending && alpha(40,60) === 0, "the erased stroke stayed on screen");
       check(!deleted, "eraser discarded a complete texture instead of replacing it in place");
       if (enabled) {
         gl.deleteTexture = deleteTexture;

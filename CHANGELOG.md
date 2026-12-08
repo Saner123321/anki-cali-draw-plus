@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.2.3
+
+### 简体中文
+
+- 手指和滚轮平移时优先移动已绘制的画面，减少短笔记也会产生的整画面重绘。
+- WebGL 不可用或关闭硬件加速时，Canvas2D 也会缓存笔迹分块。滑过缓存范围时分帧补绘新区域，减轻长笔记连续滚动的卡顿。
+
+### English
+
+- Finger and wheel panning move the existing ink layer when possible, reducing full-viewport redraws even on short notes.
+- Canvas2D also caches ink tiles when WebGL is unavailable or acceleration is disabled. New areas rasterize in batches during long pans.
+
 ## v0.2.2
 
 ### 简体中文

@@ -240,7 +240,10 @@ function engine(o){
   let tool="pen",color="auto",width=S.penWidth||3,dpr=1,space=false,showSel=true;
   let owner=null, lastPen=-Infinity, seenPen=false, viewFrame=0, touchStarted=false;
   let accelerated=!docMode&&S.hardwareAcceleration!==false, rasterView=null, sharpenTimer=0;
-  let gpu=null,gpuTried=false,gpuExact=true,liveInk=null,inkFrame=0;
+  let gpu=null,gpuTried=false,rasterExact=true,rasterDirty=false,liveInk=null,inkFrame=0;
+  let rasterOutput=base;
+  let cpu=!docMode&&window.CaliPlusGpuTiles
+    ?CaliPlusGpuTiles.create(base,drawEl,intersectsRaster,()=>{dropCpu();redraw()},false):null;
   const strokeBounds=new WeakMap();
   let cursor="",cursorKey="",edit=null;
   const textHost=o.textHost||document.body;
@@ -307,17 +310,20 @@ function engine(o){
     if(o.gpu){
       base.hidden=hardware;
       o.gpu.hidden=!hardware;
-      o.gpu.width=hardware?w:1;o.gpu.height=hardware?h:1;
+      if(!hardware)o.gpu.width=o.gpu.height=1;
     }
     base.dataset.renderer=hardware?"webgl":accelerated?"cached-canvas2d":"canvas2d";
-    if(hardware){base.width=base.height=1;return}
-    // Keep the extra backing pixels bounded on high-DPI displays.
-    const factor=accelerated?Math.max(1,Math.min(1.6,Math.sqrt(12000000/(w*h)),8192/w,8192/h)):1;
-    base.width=Math.round(w*factor);base.height=Math.round(h*factor);
-    base.style.width=accelerated?(base.width/dpr)+"px":"";
-    base.style.height=accelerated?(base.height/dpr)+"px":"";
-    base.style.willChange=accelerated?"transform":"";
-    if(!accelerated)base.style.transform="";
+    if(hardware)base.width=base.height=1;
+    rasterOutput=hardware?o.gpu:base;
+    const cached=!!tileRenderer();
+    // A small margin lets the compositor move the current ink without painting
+    // the whole viewport on each scroll or touch sample.
+    const factor=cached?Math.max(1,Math.min(1.45,Math.sqrt(8000000/(w*h)),8192/w,8192/h)):1;
+    rasterOutput.width=Math.round(w*factor);rasterOutput.height=Math.round(h*factor);
+    rasterOutput.style.width=cached?(rasterOutput.width/dpr)+"px":"";
+    rasterOutput.style.height=cached?(rasterOutput.height/dpr)+"px":"";
+    rasterOutput.style.willChange=cached&&accelerated?"transform":"";
+    rasterOutput.style.transform="";
   }
   function resize(){
     dpr=devicePixelRatio||1;
@@ -333,6 +339,12 @@ function engine(o){
     rasterView=null;
     sizeBase();
   }
+  function dropCpu(){
+    if(cpu)cpu.clear();
+    cpu=null;
+    rasterView=null;
+    sizeBase();
+  }
   function tryGpu(){
     if(!accelerated||gpuTried||!o.gpu||!window.CaliPlusGpuTiles)return;
     gpuTried=true;
@@ -340,18 +352,23 @@ function engine(o){
       gpu=CaliPlusGpuTiles.create(o.gpu,drawEl,intersectsRaster,()=>{dropGpu();redraw()});
     } catch(_){gpu=null}
   }
-  function renderGpu(skip,exact){
-    if(!accelerated||!gpu)return false;
+  function tileRenderer(){return accelerated&&gpu?gpu:cpu}
+  function renderTiles(skip,exact){
+    const renderer=tileRenderer();
+    if(!renderer)return false;
     try {
-      gpuExact=gpu.render(els,isDark(),skip||null,view,dpr,exact);
+      rasterExact=renderer.render(els,isDark(),skip||null,rasterView,dpr,exact);
+      rasterDirty=false;
       return true;
     } catch(_){
-      dropGpu();
+      if(renderer===gpu)dropGpu();
+      else dropCpu();
       return false;
     }
   }
   function placeBase(x,y,scale){
-    base.style.transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
+    const transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
+    if(rasterOutput.style.transform!==transform)rasterOutput.style.transform=transform;
   }
   function intersectsRaster(stroke,left,top,right,bottom){
     let box=strokeBounds.get(stroke);
@@ -361,21 +378,21 @@ function engine(o){
     }
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
   }
-  function paintBase(skip){
-    if(renderGpu(skip,true))return;
-    const padX=accelerated?(base.width/dpr-innerWidth)/2:0;
-    const padY=accelerated?(base.height/dpr-innerHeight)/2:0;
-    rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
+  function paintBase(skip,exact=true){
+    if(tileRenderer()){
+      const padX=(rasterOutput.width/dpr-innerWidth)/2,padY=(rasterOutput.height/dpr-innerHeight)/2;
+      rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
+      if(renderTiles(skip,exact)){placeBase(-padX,-padY,1);return}
+      if(tileRenderer()){paintBase(skip,exact);return}
+    }
+    rasterView={...view};
     bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);
     applyView(bctx,rasterView);
-    const left=-rasterView.x/view.z,top=-rasterView.y/view.z;
-    const right=left+base.width/(dpr*view.z),bottom=top+base.height/(dpr*view.z);
     const dark=isDark();
     for(const stroke of els){
       if(skip&&skip.has(stroke.id))continue;
-      if(!accelerated||intersectsRaster(stroke,left,top,right,bottom))drawEl(bctx,stroke,dark);
+      drawEl(bctx,stroke,dark);
     }
-    if(accelerated)placeBase(-padX,-padY,1);
   }
   function redraw(skip=edit&&edit.skip){
     if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0}
@@ -387,8 +404,7 @@ function engine(o){
   }
   function sharpenSoon(){
     clearTimeout(sharpenTimer);
-    const needsDetail=gpu?!gpuExact:rasterView&&rasterView.z!==view.z;
-    if(!accelerated||!needsDetail)return;
+    if(!tileRenderer()||!rasterView||(rasterExact&&rasterView.z===view.z))return;
     sharpenTimer=setTimeout(()=>{
       if(!drag&&!touches.size)redraw();
     },140);
@@ -396,15 +412,14 @@ function engine(o){
   function renderView(){
     const kind=drag&&drag.k;
     const skip=(kind==="move"||kind==="xform")?sel:edit&&edit.skip;
-    if(!renderGpu(skip,false)){
-      if(!accelerated||!rasterView){redraw(skip);return}
-      const scale=view.z/rasterView.z;
-      const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
-      if(scale<.65||scale>1.55||x>0||y>0||
-         x+base.width/dpr*scale<innerWidth||y+base.height/dpr*scale<innerHeight){
-        redraw(skip);
-        return;
-      }
+    if(!tileRenderer()||!rasterView){redraw(skip);return}
+    const scale=view.z/rasterView.z;
+    const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
+    if(scale<.8||scale>1.55||x>0||y>0||
+       x+rasterOutput.width/dpr*scale<innerWidth||y+rasterOutput.height/dpr*scale<innerHeight){
+      paintBase(skip,false);
+    }else{
+      if(rasterDirty&&!renderTiles(skip,false)){redraw(skip);return}
       placeBase(x,y,scale);
     }
     if(hooks.zoom)hooks.zoom(view.z);
@@ -434,14 +449,14 @@ function engine(o){
     renderView();
   }
   function navigate(){
-    if(accelerated)queueView();
-    else redraw();
+    queueView();
   }
   function setAcceleration(enabled){
     if(docMode||accelerated===enabled)return;
     accelerated=enabled;
     if(enabled)tryGpu();
     else if(gpu)gpu.clear();
+    if(cpu)cpu.clear();
     sizeBase();
     redraw();
   }
@@ -511,7 +526,9 @@ function engine(o){
     });
     if(!erased.length)return;
     els=remaining;
-    if(accelerated&&gpu&&gpu.remove(els,erased)){queueView();return}
+    const renderer=tileRenderer();
+    if(renderer&&renderer.remove(els,erased)){rasterDirty=true;queueView();return}
+    if(renderer){redraw();return}
     if(!rasterView){redraw();return}
     const [x0,y0,x1,y1]=bounds(erased.map(([stroke])=>stroke)),s=rasterView.z*dpr;
     const ox=rasterView.x*dpr,oy=rasterView.y*dpr;
@@ -818,11 +835,18 @@ function engine(o){
       const el=d.el;
       if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){
         commit(els.concat([el]));
-        if(accelerated&&gpu){
-          try{gpu.append(els,el)}catch(_){dropGpu()}
-          if(!renderGpu(null,false))redraw();
+        const renderer=tileRenderer();
+        if(renderer){
+          try{
+            renderer.append(els,el);
+            if(!renderTiles(null,false))redraw();
+          }catch(_){
+            if(renderer===gpu)dropGpu();
+            else dropCpu();
+            redraw();
+          }
         }else{
-          applyView(bctx,accelerated?rasterView:view);drawEl(bctx,el,isDark());
+          applyView(bctx,view);drawEl(bctx,el,isDark());
         }
       }
     }else if(d.k==="move"){

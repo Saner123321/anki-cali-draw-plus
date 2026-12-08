@@ -548,7 +548,7 @@ def editor_window_controls(board, editor):
     until(lambda: js(board.web, "document.body.classList.contains('ruled')"), "ruling applied from Settings")
     assert aqt.mw.addonManager.getConfig("anki_cali_draw_plus")["board_paper"] == "ruled"
     assert not board.web.settings().testAttribute(canvas_acceleration)
-    until(lambda: js(board.web, "document.getElementById('base').style.transform === ''"), "hardware acceleration turned off")
+    until(lambda: js(board.web, "document.getElementById('base').dataset.renderer === 'canvas2d'"), "hardware acceleration turned off")
     offset = js(board.web, "document.body.style.getPropertyValue('--paper-y')")
     assert js(board.web, "ankiBridge.nudge(7);document.body.style.getPropertyValue('--paper-y')") != offset
     js(board.web, "ankiBridge.nudge(-7)")
@@ -777,7 +777,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.1"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.2"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

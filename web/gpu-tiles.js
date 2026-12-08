@@ -1,11 +1,11 @@
-/* Retain rasterized ink tiles on the GPU so a pan does not repaint existing ink. */
+/* Retain rasterized ink tiles across pans, with WebGL and Canvas2D output. */
 window.CaliPlusGpuTiles = (function () {
   "use strict";
   const TILE = 512;
   const GUTTER = 2;
   const SIZE = TILE + 2 * GUTTER;
   const CACHE_TILES = 36;
-  const RASTER_BUDGET_MS = 8;
+  const RASTER_BUDGET_MS = 4;
 
   function makeProgram(gl) {
     const program = gl.createProgram();
@@ -45,7 +45,7 @@ window.CaliPlusGpuTiles = (function () {
     return null;
   }
 
-  function create(canvas, drawStroke, intersects, onLost) {
+  function webGLBackend(canvas, onLost) {
     const gl = canvas.getContext("webgl", {
       alpha: true, premultipliedAlpha: true, antialias: false,
       depth: false, stencil: false, failIfMajorPerformanceCaveat: true,
@@ -68,6 +68,54 @@ window.CaliPlusGpuTiles = (function () {
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     const box = gl.getUniformLocation(program, "u_box");
 
+    return {
+      begin(w, h) {
+        gl.viewport(0, 0, w, h);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      },
+      upload(tile) {
+        if (!tile.image) {
+          const texture = gl.createTexture();
+          if (!texture) throw new Error("Could not allocate an ink texture");
+          tile.image = texture;
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
+          if (gl.getError() !== gl.NO_ERROR) throw new Error("Could not upload an ink texture");
+        } else {
+          gl.bindTexture(gl.TEXTURE_2D, tile.image);
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
+        }
+      },
+      draw(image, x, y, step, w, h) {
+        gl.bindTexture(gl.TEXTURE_2D, image);
+        gl.uniform4f(box, 2 * x / w - 1, 1 - 2 * y / h, 2 * step / w, -2 * step / h);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      },
+      release: image => gl.deleteTexture(image),
+    };
+  }
+
+  function canvasBackend(canvas) {
+    const ctx = canvas.getContext("2d");
+    return {
+      begin(w, h) { ctx.clearRect(0, 0, w, h); },
+      upload(tile) { tile.image = tile.ctx.canvas; },
+      draw(image, x, y, step) {
+        const left = Math.round(x), top = Math.round(y);
+        ctx.drawImage(image, GUTTER, GUTTER, TILE, TILE, left, top,
+          Math.round(x + step) - left, Math.round(y + step) - top);
+      },
+      release() {},
+    };
+  }
+
+  function create(canvas, drawStroke, intersects, onLost, hardware = true) {
+    const backend = hardware ? webGLBackend(canvas, onLost) : canvasBackend(canvas);
+    if (!backend) return null;
     const tiles = new Map();
     let scene = null, dark = false, skipped = null, rasterScale = 0, pendingFrame = 0;
 
@@ -79,7 +127,7 @@ window.CaliPlusGpuTiles = (function () {
       cancelRasterFrame();
       delete canvas.dataset.rasterPending;
       for (const tile of tiles.values()) {
-        if (tile.texture) gl.deleteTexture(tile.texture);
+        if (tile.image) backend.release(tile.image);
       }
       tiles.clear();
     }
@@ -102,32 +150,10 @@ window.CaliPlusGpuTiles = (function () {
       let tile = tiles.get(key);
       if (tile) tiles.delete(key);
       else {
-        tile = {x: column * TILE, y: row * TILE, ctx: null, texture: null, dirty: false, next: 0};
+        tile = {x: column * TILE, y: row * TILE, ctx: null, image: null, dirty: false, next: 0};
       }
       tiles.set(key, tile);
       return tile;
-    }
-    function bindTile(tile) {
-      if (tile.dirty) {
-        if (!tile.texture) {
-          tile.texture = gl.createTexture();
-          if (!tile.texture) throw new Error("Could not allocate an ink texture");
-          gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
-          if (gl.getError() !== gl.NO_ERROR) throw new Error("Could not upload an ink texture");
-        } else {
-          gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, tile.ctx.canvas);
-        }
-        tile.dirty = false;
-      } else {
-        gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-      }
-      return tile.texture;
     }
     function append(strokes, stroke) {
       if (scene !== null && !skipped && rasterScale) {
@@ -145,7 +171,7 @@ window.CaliPlusGpuTiles = (function () {
       for (const tile of tiles.values()) {
         const painted = tile.next;
         if (erased.some(([stroke, index]) => index < painted && touches(tile, stroke))) {
-          // Keep displaying the complete prior texture until its replacement is ready.
+          // Keep displaying the complete prior image until its replacement is ready.
           tile.ctx = null;
           tile.dirty = false;
           tile.next = 0;
@@ -172,8 +198,7 @@ window.CaliPlusGpuTiles = (function () {
       const w = canvas.width, h = canvas.height;
       const left = Math.floor(-x / step), right = Math.ceil((w - x) / step);
       const top = Math.floor(-y / step), bottom = Math.ceil((h - y) / step);
-      gl.viewport(0, 0, w, h);
-      gl.clear(gl.COLOR_BUFFER_BIT);
+      backend.begin(w, h);
       const deadline = performance.now() + RASTER_BUDGET_MS;
       let pending = false;
       for (let row = top; row < bottom; row++) {
@@ -185,24 +210,22 @@ window.CaliPlusGpuTiles = (function () {
           }
           if (tile.next < scene.length) {
             pending = true;
-            if (!tile.texture) continue;
-            gl.bindTexture(gl.TEXTURE_2D, tile.texture);
-          } else if (tile.ctx) {
-            if (!bindTile(tile)) continue;
-          } else {
-            if (tile.texture) gl.deleteTexture(tile.texture);
-            tile.texture = null;
-            continue;
+          } else if (tile.dirty) {
+            backend.upload(tile);
+            tile.dirty = false;
+          } else if (!tile.ctx && tile.image) {
+            backend.release(tile.image);
+            tile.image = null;
           }
-          gl.uniform4f(box, 2 * (x + tile.x * factor) / w - 1, 1 - 2 * (y + tile.y * factor) / h,
-            2 * step / w, -2 * step / h);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          if (tile.image) {
+            backend.draw(tile.image, x + tile.x * factor, y + tile.y * factor, step, w, h);
+          }
         }
       }
       const limit = Math.max(CACHE_TILES, (right - left) * (bottom - top));
       for (const [key, tile] of tiles) {
         if (tiles.size <= limit) break;
-        if (tile.texture) gl.deleteTexture(tile.texture);
+        if (tile.image) backend.release(tile.image);
         tiles.delete(key);
       }
       if (pending) {

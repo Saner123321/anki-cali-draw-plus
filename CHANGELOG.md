@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.2.4
+
+### 简体中文
+
+- 新增 **工具 → Anki-Cali Draw Plus → 记录画板性能…**。用手指拖动并滚动鼠标滚轮，16 秒后可保存 JSON 报告。报告包含输入、帧间隔、重绘和图形环境的数据。卡片内容、笔迹和截图不会采集。
+
+### English
+
+- Add **Tools → Anki-Cali Draw Plus → Record blackboard performance…**. Pan with a finger and scroll with the mouse during the 16-second capture, then save a JSON report of input, frame timing, rendering work, and graphics settings. The report excludes card content, ink, and screenshots.
+
 ## v0.2.3
 
 ### 简体中文

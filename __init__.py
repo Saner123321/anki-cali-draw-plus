@@ -23,6 +23,7 @@ from .drawing_media import DRAWING_DISPLAY_STYLE, drawing_refs, read_scene
 from .editor_preview import install_in_editor, on_editor_preview, register_exports
 from .i18n import tr
 from .media_cleanup import cleanup_after_media_sync, cleanup_menu, cleanup_previous_session
+from .performance import record_performance
 from .settings import SettingsDialog
 from .updater import check_for_updates
 
@@ -60,11 +61,14 @@ def _key(name: str, default: str) -> str:
 # --------------------------------------------------------------------------
 def open_settings(parent: QWidget | None = None) -> None:
     owner = parent or mw
-    dialog = SettingsDialog(owner, on_saved=lambda old, new: _on_settings_saved(old, new, owner))
+    active_board = parent if isinstance(parent, BlackboardWindow) and parent._ready else None
+    dialog = SettingsDialog(owner, on_saved=lambda old, new: _on_settings_saved(old, new, owner),
+                            performance_available=active_board is not None)
     dialog.setWindowModality(Qt.WindowModality.WindowModal)
     if owner.windowFlags() & Qt.WindowType.WindowStaysOnTopHint:
         dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
-    dialog.exec()
+    if dialog.exec() == SettingsDialog.RECORD_PERFORMANCE:
+        record_performance(active_board, mw)
 
 
 def toggle_board() -> None:
@@ -379,6 +383,12 @@ def _on_settings_saved(old: dict, new: dict, owner: QWidget) -> None:
         tooltip(tr("Settings saved."), parent=owner)
 
 
+def _record_blackboard_performance() -> None:
+    board = next((candidate for candidate in (_editor_board, _board)
+                  if candidate and candidate.isVisible() and not candidate.isMinimized() and candidate._ready), None)
+    record_performance(board, mw)
+
+
 # --------------------------------------------------------------------------
 # Setup
 # --------------------------------------------------------------------------
@@ -389,6 +399,7 @@ def _setup() -> None:
         ("Annotate on card", toggle_annotation),
         ("Toggle zen mode (hide all tools)", toggle_zen),
         ("Clean unused Plus drawings…", cleanup_menu),
+        ("Record blackboard performance…", _record_blackboard_performance),
     ):
         _menu_actions[label] = action = menu.addAction(tr(label))
         action.triggered.connect(callback)

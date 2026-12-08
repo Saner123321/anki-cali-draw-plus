@@ -4,6 +4,15 @@ from anki import lang
 _NATIVE = {
     "Anki-Cali Draw Plus - Settings": "Anki-Cali Draw Plus 设置",
     "Settings": "设置", "Settings…": "设置…", "Settings saved.": "设置已保存。",
+    "Record blackboard performance…": "记录画板性能…",
+    "Recording performance for 16 seconds…": "正在记录画板性能，持续 16 秒…",
+    "Save performance report": "保存性能报告",
+    "Could not save the performance report.": "无法保存性能报告。",
+    "Open a blackboard with the drawing you want to test first.": "请先打开有待测试笔迹的画板。",
+    "A performance recording is already in progress.": "正在记录画板性能。",
+    ("Record 16 seconds of performance data? After starting, use one finger to pan the blackboard, then scroll up and down with the mouse. "
+     "The report contains timings and graphics settings. It does not include card content, ink, or screenshots. You choose where to save it."):
+        "是否记录 16 秒的性能数据？开始后，先用一根手指拖动画布，再用鼠标滚轮上下滚动。报告包含计时和图形设置，不包含卡片内容、笔迹或截图。保存位置由你选择。",
     "Minimize": "最小化", "Maximize": "最大化", "Restore": "还原",
     "Hide (your drawing is kept)": "关闭画板（保留笔迹）",
     "General": "常规", "Blackboard": "画板", "Drawing": "书写", "Toolbar": "工具栏",

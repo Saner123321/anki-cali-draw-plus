@@ -235,6 +235,7 @@ function engine(o){
   const base=o.base,top=o.top,view=o.view,docMode=!!o.docMode,S=o.S,hooks=o.hooks||{},ring=o.ring;
   const bctx=base.getContext("2d"),tctx=top.getContext("2d");
   const live=o.live,lctx=live&&live.getContext("2d");
+  const performanceProbe=window.CaliPlusPerformance;
   const ZMIN=.25,ZMAX=100,ER=10;
   let els=[],undo=[],redo=[],drag=null,sel=new Set(),selBox=null,nextId=1;
   let tool="pen",color="auto",width=S.penWidth||3,dpr=1,space=false,showSel=true;
@@ -379,11 +380,17 @@ function engine(o){
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
   }
   function paintBase(skip,exact=true){
+    const diagnostic=performanceProbe?.active;
+    const started=diagnostic?.mark();
+    paintBacking(skip,exact);
+    diagnostic?.measure("backing",started);
+  }
+  function paintBacking(skip,exact){
     if(tileRenderer()){
       const padX=(rasterOutput.width/dpr-innerWidth)/2,padY=(rasterOutput.height/dpr-innerHeight)/2;
       rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
       if(renderTiles(skip,exact)){placeBase(-padX,-padY,1);return}
-      if(tileRenderer()){paintBase(skip,exact);return}
+      if(tileRenderer()){paintBacking(skip,exact);return}
     }
     rasterView={...view};
     bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);
@@ -410,6 +417,12 @@ function engine(o){
     },140);
   }
   function renderView(){
+    const diagnostic=performanceProbe?.active;
+    const started=diagnostic?.mark();
+    renderNavigation();
+    diagnostic?.measure("view",started);
+  }
+  function renderNavigation(){
     const kind=drag&&drag.k;
     const skip=(kind==="move"||kind==="xform")?sel:edit&&edit.skip;
     if(!tileRenderer()||!rasterView){redraw(skip);return}

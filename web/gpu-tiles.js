@@ -6,6 +6,7 @@ window.CaliPlusGpuTiles = (function () {
   const SIZE = TILE + 2 * GUTTER;
   const CACHE_TILES = 36;
   const RASTER_BUDGET_MS = 4;
+  const performanceProbe = window.CaliPlusPerformance;
 
   function makeProgram(gl) {
     const program = gl.createProgram();
@@ -183,6 +184,9 @@ window.CaliPlusGpuTiles = (function () {
       return true;
     }
     function render(strokes, nextDark, skip, view, dpr, exact) {
+      const diagnostic = performanceProbe?.active;
+      const started = diagnostic?.mark();
+      let painted = 0, uploads = 0;
       const scale = view.z * dpr;
       const ratio = scale / rasterScale;
       const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .8 || ratio > 1.55;
@@ -206,13 +210,17 @@ window.CaliPlusGpuTiles = (function () {
           const tile = lookup(column, row);
           while (tile.next < scene.length && performance.now() < deadline) {
             const stroke = scene[tile.next++];
-            if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) paint(tile, stroke);
+            if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) {
+              paint(tile, stroke);
+              if (diagnostic) painted++;
+            }
           }
           if (tile.next < scene.length) {
             pending = true;
           } else if (tile.dirty) {
             backend.upload(tile);
             tile.dirty = false;
+            if (diagnostic) uploads++;
           } else if (!tile.ctx && tile.image) {
             backend.release(tile.image);
             tile.image = null;
@@ -238,6 +246,7 @@ window.CaliPlusGpuTiles = (function () {
       } else {
         delete canvas.dataset.rasterPending;
       }
+      diagnostic?.tilePass(started, painted, uploads, pending);
       return scale === rasterScale;
     }
     return {render, append, remove, clear};

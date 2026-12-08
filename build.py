@@ -6,9 +6,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 FILES = ("LICENSE", "README.md", "README.en.md", "__init__.py", "annotation.py", "blackboard.py", "drawing_media.py",
-         "drawing_clipboard.py", "editor_preview.py", "media_cleanup.py", "windows_snap.py",
+         "drawing_clipboard.py", "editor_preview.py", "media_cleanup.py", "windows_snap.py", "performance.py",
          "settings.py", "i18n.py", "updater.py", "manifest.json", "config.json", "config.md", "web/annotate.js",
-         "web/board.html", "web/core.js", "web/editor-preview.js", "web/gpu-tiles.js", "web/scene.js")
+         "web/board.html", "web/core.js", "web/editor-preview.js", "web/gpu-tiles.js", "web/performance.js", "web/scene.js")
 
 
 def build() -> Path:

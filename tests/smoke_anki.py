@@ -488,7 +488,64 @@ def review_tools(mw, addon, note):
     navigation = until(lambda: js(board.web, "window.gpuNavigationCheck || null"), "cached canvas navigation")
     assert "error" not in navigation, navigation
     print("Canvas navigation", json.dumps(navigation))
+    performance_report(board)
     addon.toggle_board()
+
+
+def performance_report(board):
+    from unittest.mock import patch
+
+    from aqt.qt import QApplication, QPushButton, QTabWidget
+    from anki_cali_draw_plus import performance
+    from anki_cali_draw_plus.settings import SettingsDialog
+
+    export = TEST / "performance-report.json"
+    export.unlink(missing_ok=True)
+    result = []
+
+    def click_record():
+        dialog = QApplication.activeModalWidget()
+        assert isinstance(dialog, SettingsDialog)
+        dialog.findChild(QTabWidget).setCurrentIndex(1)
+        button = next(button for button in dialog.findChildren(QPushButton)
+                      if button.text() == "Record blackboard performance…")
+        result.append(True)
+        button.click()
+
+    with patch.object(performance, "RECORD_MS", 1800), \
+         patch.object(performance, "askUser", return_value=True), \
+         patch.object(performance.QFileDialog, "getSaveFileName", return_value=(str(export), "JSON")):
+        QTimer.singleShot(150, click_record)
+        board.bar.settings_button.click()
+        assert result == [True]
+        until(lambda: js(board.web, "!!CaliPlusPerformance.active"), "performance recording armed")
+        board.web.eval("""(async () => {
+          const canvas = document.getElementById("top");
+          const frame = () => new Promise(requestAnimationFrame);
+          const send = (type, clientY) => canvas.dispatchEvent(new PointerEvent(type, {
+            pointerType: "touch", pointerId: 808, clientX: 170, clientY, buttons: 1,
+          }));
+          send("pointerdown", 200);
+          for (let i = 0; i < 12; i++) { send("pointermove", 200 + i*13); await frame(); }
+          send("pointerup", 343);
+          for (let i = 0; i < 12; i++) {
+            canvas.dispatchEvent(new WheelEvent("wheel", {deltaY: 14, cancelable: true}));
+            await frame();
+          }
+        })()""")
+        until(export.is_file, "performance report saved")
+
+    report = json.loads(export.read_bytes())
+    assert report["schemaVersion"] == 1 and report["qtGui"]["guiTimerIntervalsMs"]
+    assert report["environment"]["anki"] and report["environment"]["processArchitecture"]
+    web = report["webEngine"]
+    assert web["initial"]["renderer"] and web["initial"]["cssViewport"][0] > 0
+    for gesture in ("wheel", "touch"):
+        metrics = web["metrics"][gesture]
+        assert metrics["inputSamples"] == 12 and metrics["frameMs"]["count"] > 0, metrics
+        assert metrics["viewWorkMs"]["count"] > 0, metrics
+    assert not js(board.web, "!!CaliPlusPerformance.active")
+    print("Performance report recorded wheel and touch timings")
 
 
 def editor_window_controls(board, editor):
@@ -777,7 +834,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.2"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.3"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

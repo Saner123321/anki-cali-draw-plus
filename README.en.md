@@ -30,6 +30,8 @@ On Windows, drag the blackboard by its title bar to the left or right screen edg
 
 Use **Ctrl+wheel** (**Cmd+wheel** on Mac) or pinch to zoom at any time on the blackboard. The wheel pans the canvas on its own. While dragging a selection marquee, you can also hold the pointer at an edge to pan and include offscreen ink.
 
+For a slow blackboard, open the affected drawing and choose **Settings → Blackboard → Record blackboard performance…** from the blackboard's title bar. Pan with a finger and scroll with the mouse. After 16 seconds, choose where to save the local JSON report.
+
 Under **Settings → General → Interface language**, choose **Follow Anki**, **English**, or **简体中文**. By default, Plus uses Simplified Chinese when Anki is set to Chinese and English otherwise. Saving applies the language to open blackboards and preserves their drawings.
 
 Choose **T** to add text. Press Enter for a new line, and Ctrl+Enter or Esc to finish. Double-click a text object with the selection tool to edit it. On the blackboard, T and 9 also select the text tool.

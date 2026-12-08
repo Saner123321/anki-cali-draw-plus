@@ -16,6 +16,7 @@ from aqt.qt import (
     QKeySequence,
     QKeySequenceEdit,
     QLabel,
+    QPushButton,
     QRadioButton,
     QSpinBox,
     QTabWidget,
@@ -67,7 +68,10 @@ def _key_text(edit: QKeySequenceEdit) -> str:
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent: QWidget, on_saved: Optional[Callable[[dict, dict], None]] = None) -> None:
+    RECORD_PERFORMANCE = 2
+
+    def __init__(self, parent: QWidget, on_saved: Optional[Callable[[dict, dict], None]] = None,
+                 *, performance_available: bool = False) -> None:
         super().__init__(parent)
         self._on_saved = on_saved
         self.setWindowTitle(tr("Anki-Cali Draw Plus - Settings"))
@@ -75,7 +79,7 @@ class SettingsDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(self._tab_general(), tr("General"))
-        tabs.addTab(self._tab_blackboard(), tr("Blackboard"))
+        tabs.addTab(self._tab_blackboard(performance_available), tr("Blackboard"))
         tabs.addTab(self._tab_drawing(), tr("Drawing"))
         tabs.addTab(self._tab_save(), tr("Save to card"))
         tabs.addTab(self._tab_toolbar(), tr("Toolbar"))
@@ -123,7 +127,7 @@ class SettingsDialog(QDialog):
         form.addRow(_hint("Click a shortcut box and press the keys you want. Ctrl is Cmd on macOS."))
         return w
 
-    def _tab_blackboard(self) -> QWidget:
+    def _tab_blackboard(self, performance_available: bool) -> QWidget:
         w, form = QWidget(), QFormLayout()
         w.setLayout(form)
         self.placement = _combo(
@@ -158,6 +162,10 @@ class SettingsDialog(QDialog):
         form.addRow(tr("Opacity:"), self.opacity)
         form.addRow(self.auto_open)
         form.addRow(self.auto_hide)
+        if performance_available:
+            diagnostics = QPushButton(tr("Record blackboard performance…"))
+            diagnostics.clicked.connect(lambda: self.done(self.RECORD_PERFORMANCE))
+            form.addRow(diagnostics)
         form.addRow(_hint("Opacity range: 0 % (fully transparent - only your ink and the tools are visible) to 100 % (solid). The default is 40 %; tick \"Solid blackboard\" if you prefer 100 %. Lower values fade the blackboard's background so you can see the card behind it - best with the \"Over the card\" position. Your ink always stays solid. On Linux this needs a compositing window manager."))
         return w
 

@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.2.5
+
+### 简体中文
+
+- 画板用单独的横线图层显示背景。手指或滚轮平移时复用这个图层，减少高 DPI 下重复计算页面样式与栅格化横线的开销。缩放仍会更新线距，导出效果保持原样。
+
+### English
+
+- Render ruled paper on its own layer and reuse it during finger and wheel panning. This reduces repeated style work and rule rasterization on high-DPI displays. Line spacing still follows zoom, and the export appearance stays the same.
+
 ## v0.2.4
 
 ### 简体中文

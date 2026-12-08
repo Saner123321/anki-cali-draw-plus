@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Anki-Cali Draw</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;touch-action:none}
+/* background layer: its opacity is the 'blackboard opacity'; ink and toolbars stay solid */
+body::before{content:"";position:fixed;left:0;top:0;right:0;bottom:0;background:var(--bg,#fff);opacity:var(--bgop,1);z-index:-1;pointer-events:none}
+body.dark{--bg:#121212}
+#base,#top{position:absolute;left:0;top:0;width:100%;height:100%}
+#tools,#props,#acts,#zoombar,#pictools{position:fixed}
+/* Grimoire tools: a slim vertical bar on the left (pictures, crop, lock ...) */
+#pictools{left:10px;top:140px;flex-direction:column;align-items:center}
+#pictools .ad-sep{width:22px;height:1px;margin:3px 0}
+/* Grimoire: the picture sits under the ink and follows pan / zoom (its corner is at world 0,0) */
+#hint{position:fixed;left:50%;top:45%;transform:translate(-50%,-50%);color:var(--mut);text-align:center;pointer-events:none;display:none;font-size:15px;line-height:1.6}
+body.grimoire #hint.show{display:block}
+#tools{top:10px;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;flex-wrap:wrap;justify-content:center}
+#props{top:78px;left:0;right:0;margin:0 auto;width:max-content;max-width:94vw;flex-wrap:wrap;justify-content:center}
+#swatches{display:flex;align-items:center;gap:5px;padding:0 3px}
+#acts{bottom:10px;right:10px}
+#zoombar{left:10px;bottom:10px;gap:4px}
+#zoombar input{width:96px;accent-color:var(--ac)}
+#zlabel{min-width:52px;color:var(--mut);padding:0 4px}
+#gridpop{width:auto;padding:6px}
+#gridpop button{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;padding:6px 10px;border:0;border-radius:8px;background:none;color:var(--fg);font:inherit;cursor:pointer;text-align:left}
+#gridpop button:hover{background:var(--acl)}#gridpop button.on{background:var(--ac);color:var(--on)}
+#gridpop label{display:flex;align-items:center;gap:8px;padding:6px 10px 2px;color:var(--mut);cursor:pointer}
+#toast{position:fixed;top:60px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--isl);padding:7px 14px;border-radius:9px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}
+#toast.show{opacity:1}
+</style></head><body>
+<canvas id="base"></canvas><canvas id="top"></canvas>
+<div id="hint">Write anywhere, or add pictures with the Grimoire tools on the left.<br>Move, turn, crop or lock each picture and take notes around it.</div>
+<div id="tools" class="ad-isl ad-ui"></div>
+<div id="props" class="ad-isl ad-ui"></div>
+<div id="acts" class="ad-isl ad-ui"></div>
+<div id="zoombar" class="ad-isl ad-ui"></div>
+<div id="pictools" class="ad-isl ad-ui"></div>
+<div id="toast"></div>
+<script>/*SETTINGS*/</script>
+<script>/*CORE*/</script>
+<script>
+(function(){
+"use strict";
+const C=AnkiDrawCore,P=C.P,svg=C.svg;
+const S=Object.assign({theme:"light",opacity:1,scale:2,exportDark:false,exportBackground:true,pressure:.7,zen:"writing",zenKey:"",layout:{},
+  grid:"none",gridExport:false,finger:"auto",cursor:"cross",cursorSize:24,penButtons:{eraser:"tool:eraser"},
+  keys:{"tool:pen":["P","1","Alt+1"],"tool:line":["L","2","Alt+2"],"tool:arrow":["A","3","Alt+3"],"tool:rect":["R","4","Alt+4"],"tool:ellipse":["O","5","Alt+5"],"tool:eraser":["E","6","Alt+6"],"tool:hand":["H","7","Alt+7"],"tool:select":["V","8","Alt+8"],"tool:text":["T","9","Alt+9"],"tool:last":["Q","Alt+0"],"undo":["Ctrl+Z","Alt+U"],"redo":["Ctrl+Y","Ctrl+Shift+Z","Alt+R"],"copy":["Ctrl+C","Alt+C"],"save":["Ctrl+Shift+S","Alt+S"],"selectall":["Ctrl+A","Alt+A"],"delete":["Del","Backspace","Alt+D"],"deselect":["Esc"],"clear":["Alt+X"],"thicker":["]"],"thinner":["["],"picker":["K"],"color:auto":["Ctrl+Shift+0"],"color:1":["Ctrl+Shift+1"],"color:2":["Ctrl+Shift+2"],"color:3":["Ctrl+Shift+3"],"color:4":["Ctrl+Shift+4"],"color:5":["Ctrl+Shift+5"],"zoomin":["+","="],"zoomout":["-"],"zoomreset":["0","Ctrl+0"],"fit":["F"],"grimoire:open":["Alt+I"],"grimoire:paste":["Ctrl+V"],"close":["Alt+Q"],
+    "tool:hl":["Alt+H"],"tool:box":["Alt+B"],"tool:crop":["Alt+K"],"rotate:left":["Alt+J"],"rotate:right":["Alt+L"],"grimoire:front":["Alt+F"],
+    "lock":["Alt+O"],"duplicate":["Alt+V"],"pdf":["Alt+P"],"grid":["Alt+G"]},
+  favs:["#e03131","#1971c2","#2f9e44","#f08c00","#9c36b5"]},window.ANKI_SETTINGS||{});
+// Anki defines pycmd only after its web channel connects, which is after this script runs: hold messages
+// (above all "calidraw:ready") until it exists instead of dropping them
+const outbox=[];let outTimer=null;
+function flushOut(){if(typeof pycmd!=="function")return false;clearInterval(outTimer);outTimer=null;outbox.splice(0).forEach(m=>pycmd(m));return true}
+function send(c){
+  if(typeof pycmd==="function"&&!outbox.length){pycmd(c);return}
+  outbox.push(c);if(!outTimer&&!flushOut())outTimer=setInterval(flushOut,40)}
+const $=id=>document.getElementById(id);
+const st=document.createElement("style");st.textContent=C.CSS;document.head.appendChild(st);
+document.body.classList.add("ad-root");document.body.classList.toggle("dark",S.theme==="dark");
+// 0% is allowed; a 2% film is kept so the surface still receives pen/mouse input (clear pixels are click-through on Windows)
+const bgop=v=>document.documentElement.style.setProperty("--bgop",Math.max(.02,Math.min(1,v)));
+bgop(S.opacity);
+C.installTips(document.body);
+const ring=C.el("div","ad-ring");document.body.appendChild(ring);
+
+let gridBtn=null,gridPop=null,hintDone=false,lockBtn=null,saveBase="Save to card",zenHidden=S.zen==="toggle",busyTimer=null,editing=false;   // editing: a picture from a note was reopened
+const GRIMOIRE=S.mode==="grimoire";document.body.classList.toggle("grimoire",GRIMOIRE);
+const D=C.engine({base:$("base"),top:$("top"),ring:ring,view:{x:0,y:0,z:1},docMode:false,S:S,textHost:document.body,
+  isDark:()=>document.body.classList.contains("dark"),
+  accent:()=>getComputedStyle(document.body).getPropertyValue("--ac").trim(),
+  hooks:{sel:onSel,busy:onBusy,zoom:z=>{updateZoomUI(z);checkHint()},
+    action:a=>runAction(a),toast:m=>toast(m),
+    imgError:src=>send("calidraw:grimoire:inline:"+src)}});   // a picture of a reopened drawing did not load: Python sends the file
+
+/* ---------- helpers ---------- */
+function btn(parent,html,tip,fn,cls){const b=C.el("button",cls||"",html);if(tip)b.setAttribute("data-tip",tip);if(fn)b.onclick=fn;parent.appendChild(b);return b}
+const sep=p=>p.appendChild(C.el("div","ad-sep"));
+function toast(m){const t=$("toast");t.textContent=m;t.classList.add("show");clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove("show"),1800)}
+
+/* ---------- tools ---------- */
+const tbtn={};let lastTool="pen";
+function setTool(t){if(D.tool!==t)lastTool=D.tool;D.setTool(t);for(const k in tbtn)tbtn[k].classList.toggle("on",k===t)}
+[["select","Select / move / resize / rotate (double-click a text to edit it)"],["pen","Pen"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],
+ ["text","Text - click where you want to type, click outside to finish (size follows the thickness)"],["eraser","Eraser"],["hand","Pan (with a stylus you can also pan and pinch-zoom with your fingers)"]]
+ .forEach(([t,h])=>tbtn[t]=btn($("tools"),svg(t==="hand"?P.hand:P[t]),h,()=>setTool(t)));
+sep($("tools"));
+btn($("tools"),svg(P.undo),"Undo",D.undo);
+btn($("tools"),svg(P.redo),"Redo",D.redo);
+sep($("tools"));
+const trashBtn=btn($("tools"),svg(P.trash),"Clear canvas",()=>{if(D.hasSel)D.delSel();else clearAll()});
+function clearAll(){D.clear();if(editing){editing=false;send("calidraw:editdone")}}   // a cleared board is a new drawing
+const eyeBtn=btn($("tools"),svg(P.eye),"",()=>toggleZen());
+
+/* ---------- colours: ink + 5 favourites + spectrum picker ---------- */
+const swHost=C.el("div");swHost.id="swatches";$("props").appendChild(swHost);
+const same=(a,b)=>String(a).toLowerCase()===String(b).toLowerCase();
+function markSwatch(){[...swHost.querySelectorAll(".ad-sw[data-c]")].forEach(b=>b.classList.toggle("on",same(b.getAttribute("data-c"),D.color)))}
+function pick(c){D.setColor(c,true);markSwatch()}
+function setFavs(f){S.favs=f;renderSwatches();picker.renderFavs();send("calidraw:favs:"+JSON.stringify(f))}
+function renderSwatches(){
+  swHost.innerHTML="";
+  const ink=btn(swHost,"","Default ink (follows the theme)",()=>pick("auto"),"ad-sw");ink.setAttribute("data-c","auto");ink.style.background="var(--fg)";
+  S.favs.forEach((c,i)=>{const b=btn(swHost,"","Favourite "+(i+1)+" (right-click: replace with the current colour)",()=>pick(c),"ad-sw");
+    b.setAttribute("data-c",c);b.style.background=c;
+    b.oncontextmenu=ev=>{ev.preventDefault();if(D.color!=="auto"&&!same(D.color,c)){const f=S.favs.slice();f[i]=D.color;setFavs(f)}}});
+  const sp=btn(swHost,"","Colour spectrum - pick any colour, save 5 favourites",()=>picker.toggle(),"ad-sw ad-spec");sp.setAttribute("data-spec","1");
+  markSwatch();
+}
+const picker=C.makePicker({parent:document.body,getColor:()=>D.color,getFavs:()=>S.favs,setFavs:setFavs,
+  onPick:(c,final)=>{D.setColor(c,final);markSwatch()},
+  place:pop=>{                                           // below (or above) the colours bar, wherever it has been moved
+    const r=$("props").getBoundingClientRect();
+    pop.style.left=Math.max(8,Math.min(innerWidth-pop.offsetWidth-8,r.left))+"px";
+    let y=r.bottom+8;if(y+pop.offsetHeight>innerHeight-8)y=Math.max(8,r.top-pop.offsetHeight-8);pop.style.top=y+"px"}});
+renderSwatches();
+sep($("props"));
+
+/* ---------- thickness slider ---------- */
+const wbox=C.el("div","ad-wrap"),wdot=C.el("div","ad-wdot","<i></i>"),wl=C.el("div","ad-wl","3");
+function showWidth(w){wl.textContent=w;wdot.firstChild.style.width=wdot.firstChild.style.height=Math.min(20,Math.max(2,w))+"px"}
+const ws=C.makeSlider({min:1,max:40,step:.5,value:3,vertical:false,tip:"Pen thickness (slide right = thicker)",buttons:true,btnStep:1,
+  onInput:v=>{D.setWidth(v);showWidth(v)},onChange:()=>D.applyWidthToSelection()});
+wbox.appendChild(wdot);wbox.appendChild(ws.el);wbox.appendChild(wl);$("props").appendChild(wbox);showWidth(3);
+function stepWidth(d){const v=Math.max(1,Math.min(40,ws.value+d));ws.set(v);D.setWidth(v);showWidth(v);D.applyWidthToSelection()}
+
+/* ---------- actions ---------- */
+const copyBtn=btn($("acts"),svg(P.copy)+"Copy PNG","Copy to clipboard as PNG",()=>exportPng("copy"),"txt");
+const pdfBtn=btn($("acts"),svg(P.pdf)+"PDF","Save as a PDF file",()=>exportPng("pdf"),"txt");
+const saveBtn=btn($("acts"),svg(P.save)+"Save to card","Export PNG and put it into the note",()=>exportPng("save"),"pri");
+function checkHint(){if(GRIMOIRE&&!hintDone)try{if(D.all().length){hintDone=true;$("hint").classList.remove("show")}}catch(_){}}   // the hint shows until you first draw; D is not set during its own start
+function onSel(n){
+  checkHint();
+  if(typeof updateLockTip==="function")updateLockTip();
+  saveBtn.lastChild.nodeValue=saveBase+(n&&!editing?" (selection)":"");
+  copyBtn.lastChild.nodeValue=n?"Copy selection":"Copy PNG";
+  trashBtn.setAttribute("data-tip",n?"Delete selection":"Clear canvas");
+}
+
+/* ---------- Grimoire: a picture under the ink, free space beside it for notes ---------- */
+// Grimoire pictures are elements: select, move, resize, turn, crop each one. url: a picture on Anki's own server.
+// If it cannot be loaded from there, Python sends the file itself as one data URL instead.
+let pendingPics=0,laterPics=0;
+function setPhoto(url,name){
+  const first=!D.hasPictures()&&!pendingPics,top=Math.min(140,innerHeight*.2),k=first?0:(laterPics++%6)*28;   // several at once: fanned out
+  pendingPics++;
+  // the first picture on the left (about 62 % of the width): the rest of the window is room for notes
+  // later pictures go into the free space on the right, never enlarged
+  const box=first?[70,top,Math.max(80,innerWidth*.62-70),Math.max(80,innerHeight-top-70)]
+                 :[innerWidth*.64+k,top+k,Math.max(80,innerWidth*.34),Math.max(80,(innerHeight-top)*.6)];
+  if(first&&!D.all().length){D.view.x=0;D.view.y=0;D.view.z=1}
+  D.addImage(url,{box:box,center:!first,maxScale:first?1.5:1},e=>{
+    pendingPics--;
+    if(e){setTool("select");toast(first?"Picture added - draw and write on it":"Picture added - drag it where you want it");return}
+    if(name&&String(url).slice(0,5)!=="data:"){send("calidraw:grimoire:inline:"+name);return}
+    toast("That picture could not be shown");send("calidraw:toast:The picture could not be shown ("+String(url).slice(0,60)+").")})}
+if(GRIMOIRE){
+  const pt=$("pictools"),tb=(icon,tip,fn)=>btn(pt,svg(icon),tip,fn);
+  tb(P.image,"Open pictures from files (you can pick several)",()=>runAction("grimoire:open"));
+  tb(P.paste,"Paste a picture from the clipboard",()=>runAction("grimoire:paste"));
+  sep(pt);
+  [["crop","Crop - drag a box over a picture to keep only that part (Undo brings it back)"],
+   ["box","Filled rectangle - cover part of a picture (uses the ink colour)"],["hl","Highlighter"]]
+    .forEach(([t,h])=>tbtn[t]=tb(P[t],h,()=>setTool(t)));
+  sep(pt);
+  tb(P.rotl,"Turn the selection left",()=>runAction("rotate:left"));
+  tb(P.rotr,"Turn the selection right",()=>runAction("rotate:right"));
+  tb(P.front,"Bring the selected picture in front of the other pictures",()=>runAction("grimoire:front"));
+  tb(P.dup,"Duplicate the selection",()=>runAction("duplicate"));
+  gridBtn=tb(P.grid,"Grid paper: squares, lines or dots",()=>toggleGridMenu());
+  lockBtn=tb(P.lock,"",()=>runAction("lock"));
+  tb(P.trash,"Delete the selection",()=>{if(D.hasSel)D.delSel();else toast("Select something to delete first")});
+  $("hint").classList.add("show");
+}else $("pictools").remove();
+/* ---------- grid paper: off, squares, lines, dots; remembered; optional in saved pictures ---------- */
+const GRIDS=[["none","No grid"],["graph","Squares"],["hlines","Horizontal lines"],["vlines","Vertical lines"],["dots","Dots"]];
+function setGrid(g,exp){S.grid=g;if(exp!==undefined)S.gridExport=!!exp;D.redraw();renderGridMenu();
+  send("calidraw:grid:"+JSON.stringify({grid:S.grid,gridExport:!!S.gridExport}))}
+function renderGridMenu(){
+  if(gridBtn)gridBtn.classList.toggle("on",S.grid&&S.grid!=="none");
+  if(!gridPop)return;gridPop.innerHTML="";
+  GRIDS.forEach(([g,l])=>{const b=C.el("button",S.grid===g||(!S.grid&&g==="none")?"on":"",l);b.onclick=()=>setGrid(g);gridPop.appendChild(b)});
+  const lab=C.el("label"),cb=C.el("input");cb.type="checkbox";cb.checked=!!S.gridExport;cb.onchange=()=>setGrid(S.grid,cb.checked);
+  lab.appendChild(cb);lab.appendChild(document.createTextNode("Show the grid in saved pictures and PDFs"));gridPop.appendChild(lab)}
+function toggleGridMenu(){
+  if(gridPop){gridPop.remove();gridPop=null;return}
+  gridPop=C.el("div","ad-pop ad-ui");gridPop.id="gridpop";document.body.appendChild(gridPop);renderGridMenu();
+  const r=gridBtn.getBoundingClientRect();gridPop.style.left=(r.right+8)+"px";gridPop.style.top=Math.max(8,Math.min(innerHeight-gridPop.offsetHeight-8,r.top-8))+"px"}
+addEventListener("pointerdown",e=>{if(gridPop&&!gridPop.contains(e.target)&&!(gridBtn&&gridBtn.contains(e.target))){gridPop.remove();gridPop=null}},true);
+function updateLockTip(){if(lockBtn)lockBtn.setAttribute("data-tip",D.hasSel?"Lock the selection - it can no longer be moved, changed or erased"
+  :D.lockedCount()?"Unlock all locked pictures ("+D.lockedCount()+")":"Lock: select pictures first, then lock them so they stay put while you write")}
+/* ---------- zoom ---------- */
+const zc=f=>D.zoomAt(innerWidth/2,innerHeight/2,D.view.z*f);
+btn($("zoombar"),svg(P.minus),"Zoom out",()=>zc(1/1.5));
+const zs=C.el("input");zs.type="range";zs.id="zslider";zs.min=Math.log(D.ZMIN);zs.max=Math.log(D.ZMAX);zs.step=.01;zs.value=0;
+zs.oninput=()=>D.zoomAt(innerWidth/2,innerHeight/2,Math.exp(+zs.value));$("zoombar").appendChild(zs);
+btn($("zoombar"),svg(P.plus),"Zoom in",()=>zc(1.5));
+const zl=btn($("zoombar"),"1\u00d7","Reset zoom to 1\u00d7",()=>D.zoomAt(innerWidth/2,innerHeight/2,1));zl.id="zlabel";
+btn($("zoombar"),svg(P.fit),"Fit drawing (or selection) in view",D.fit);
+function updateZoomUI(z){$("zlabel").textContent=(+z.toFixed(z<10?2:1))+"\u00d7";$("zslider").value=Math.log(z)}
+
+/* ---------- zen mode: hide every tool ---------- */
+const ghost=C.el("button","ad-ghost",svg(P.eye));ghost.setAttribute("data-tip","Show the tools again");ghost.onclick=()=>toggleZen();document.body.appendChild(ghost);
+function updateZenTip(){eyeBtn.setAttribute("data-tip","Zen mode: hide all tools. Bring them back with the faint eye in the corner")}
+function applyZen(){document.body.classList.toggle("zen",zenHidden);if(zenHidden)picker.close()}
+function toggleZen(){zenHidden=!zenHidden;applyZen();send("calidraw:zen:"+(zenHidden?1:0))}
+function onBusy(b){                                   // "hide while writing"
+  if(S.zen!=="writing")return;
+  clearTimeout(busyTimer);
+  // the pen is up: the tools fade back in a moment later, but take clicks again right away
+  if(b){document.body.classList.remove("lifted");document.body.classList.add("writing");picker.close()}
+  else{document.body.classList.add("lifted");busyTimer=setTimeout(()=>document.body.classList.remove("writing","lifted"),250)}
+}
+
+/* ---------- keyboard (keys and tablet buttons set in the Hotkeys window) ---------- */
+function runAction(a){
+  if(a.slice(0,5)==="tool:"){const t=a.slice(5);
+    if(!GRIMOIRE&&(t==="box"||t==="crop"||t==="hl"))return;                 // Grimoire's own tools
+    setTool(t==="last"?lastTool:t);return}
+  if(a.slice(0,6)==="color:"){const c=a.slice(6);pick(c==="auto"?"auto":S.favs[+c-1]||"auto");return}
+  switch(a){
+    case"undo":D.undo();break;case"redo":D.redo();break;
+    case"delete":D.delSel();break;case"clear":clearAll();break;
+    case"selectall":D.selectAll();setTool("select");break;
+    case"deselect":picker.close();D.deselect();break;
+    case"thicker":stepWidth(1);break;case"thinner":stepWidth(-1);break;
+    case"picker":picker.toggle();break;
+    case"zoomin":zc(1.5);break;case"zoomout":zc(1/1.5);break;
+    case"zoomreset":D.zoomAt(innerWidth/2,innerHeight/2,1);break;case"fit":D.fit();break;
+    case"zen":toggleZen();break;
+    case"copy":exportPng("copy");break;case"save":exportPng("save");break;case"pdf":exportPng("pdf");break;
+    case"grid":{const i=GRIDS.findIndex(g=>g[0]===S.grid);setGrid(GRIDS[(i+1)%GRIDS.length][0]);toast("Grid: "+GRIDS[(i+1)%GRIDS.length][1])}break;
+    case"close":send("calidraw:hide");break;
+    case"grimoire:open":if(GRIMOIRE)send("calidraw:grimoire:open");break;     // Python shows the file dialog, stores the file and calls ankiBridge.setPhoto
+    case"grimoire:paste":if(GRIMOIRE)send("calidraw:grimoire:paste");break;
+    case"rotate:left":if(GRIMOIRE){if(!D.hasSel)toast("Select something to turn first");D.rotateSel(-Math.PI/2)}break;
+    case"rotate:right":if(GRIMOIRE){if(!D.hasSel)toast("Select something to turn first");D.rotateSel(Math.PI/2)}break;
+    case"grimoire:front":if(GRIMOIRE)D.pictureToFront();break;
+    case"duplicate":if(GRIMOIRE){if(!D.duplicateSel())toast("Select something to duplicate first")}break;
+    case"lock":if(GRIMOIRE){                               // with a selection: lock it; without: unlock everything
+      if(D.hasSel){const n=D.lockSel();toast(n===1?"Locked - it stays put while you write":"Locked "+n+" items")}
+      else{const n=D.unlockAll();toast(n?"Unlocked "+n+(n===1?" item":" items"):"Nothing is locked - select pictures first, then lock them")}
+      updateLockTip()}break;
+  }
+}
+addEventListener("keydown",e=>{
+  if(e.target&&((e.target.tagName==="INPUT"&&e.target.type!=="range")||e.target.tagName==="TEXTAREA"))return;
+  if(D.editingText)return;
+  if(e.code==="Space"&&!e.ctrlKey&&!e.altKey&&!e.metaKey){D.setSpace(true);e.preventDefault();return}   // hold Space to pan
+  const a=C.matchKey(e,S.keys);
+  if(a){e.preventDefault();runAction(a)}
+});
+addEventListener("keyup",e=>{if(e.code==="Space")D.setSpace(false)});
+// Ctrl + wheel / touchpad pinch over a bar must never zoom the whole page (only the canvas zooms)
+addEventListener("wheel",e=>{if(e.ctrlKey||e.metaKey)e.preventDefault()},{passive:false,capture:true});
+
+/* ---------- export: only the selection if there is one (a reopened picture is always saved whole) ---------- */
+const b64utf8=t=>btoa(unescape(encodeURIComponent(t)));
+function exportPng(kind){
+  D.finish();
+  const list=kind==="save"&&editing?D.all():D.list();
+  if(!list.length){toast("Canvas is empty");return}
+  const b=D.bounds(list),pics=list.some(e=>e.t==="img");
+  // with pictures: no border at all - the saved image ends exactly where the pictures / notes end
+  const pad=pics?0:24,x0=b[0],y0=b[1],w=b[2]-b[0]+2*pad,h=b[3]-b[1]+2*pad;
+  // "Size" = how large the picture shows on the card (1x = as drawn). Saved pictures are rendered at
+  // least 2x for crispness and given an explicit width; a pasted copy has exactly that many pixels.
+  // Grimoire keeps the pictures' own sharpness (their real pixels), up to the size limits below
+  const want=Math.max(kind==="copy"?S.scale:Math.max(2,S.scale),pics?D.pictureScale():0);   // pictures keep their own sharpness
+  const px=Math.max(.25,Math.min(want,8192/Math.max(w,h),Math.sqrt(5e7/(w*h))));
+  const c=document.createElement("canvas");c.width=Math.max(1,pics?Math.round(w*px):Math.ceil(w*px));c.height=Math.max(1,pics?Math.round(h*px):Math.ceil(h*px));
+  const g=c.getContext("2d");
+  if(S.exportBackground){g.fillStyle=S.exportDark?"#121212":"#fff";g.fillRect(0,0,c.width,c.height)}
+  const kx=pics?c.width/w:px,ky=pics?c.height/h:px;   // pictures: stretch to whole pixels, so no half-empty edge row
+  g.setTransform(kx,0,0,ky,(pad-x0)*kx,(pad-y0)*ky);
+  if(S.gridExport)D.drawGrid(g,[x0-pad,y0-pad,x0-pad+w,y0-pad+h],kx,true);   // grid paper in the saved picture (setting)
+  for(const e of list)D.drawEl(g,e,S.exportDark);
+  let png;
+  try{png=c.toDataURL("image/png").split(",")[1]}
+  catch(_){toast("The picture could not be exported");send("calidraw:toast:The picture could not be exported.");return}
+  // a saved blackboard picture carries its drawing (PNG text chunk, added by Python) so it can be reopened and edited later
+  send("calidraw:"+kind+":"+Math.max(1,Math.round(w*S.scale))+":"+png+(kind==="save"?":"+b64utf8(D.scene(list)):""));
+}
+
+/* ---------- API used by Python ---------- */
+/* ---------- every bar is its own panel: move, keep on top, close, resize ---------- */
+const panels=C.makePanels({root:document.body,layout:S.layout||{},
+  panels:[{el:$("tools"),id:"tools",title:"Tools"},{el:$("props"),id:"props",title:"Colours & thickness"},
+          {el:$("acts"),id:"acts",title:"Copy / Save"},{el:$("zoombar"),id:"zoom",title:"Zoom"}].concat(GRIMOIRE?[{el:$("pictools"),id:"pictools",title:"Grimoire tools"}]:[]),
+  onSave:l=>send("calidraw:layout:"+JSON.stringify(l))});
+
+window.ankiBridge={
+  clear(){editing=false;D.clear()},
+  setOpacity:bgop,
+  configure(o){                                         // settings changed: apply live
+    const zen=S.zen;Object.assign(S,o);
+    if("opacity" in o)bgop(S.opacity);
+    if("favs" in o){renderSwatches();picker.renderFavs()}
+    if("zenKey" in o)updateZenTip();
+    if("grid" in o||"gridExport" in o){D.redraw();renderGridMenu()}
+    D.updateCursor();
+    if("zen" in o&&o.zen!==zen){zenHidden=S.zen==="toggle";document.body.classList.remove("writing");applyZen();send("calidraw:zen:"+(zenHidden?1:0))}
+  },
+  setSaveLabel(t){saveBase=t;onSel(D.hasSel?1:0)},
+  resetLayout(){panels.reset()},
+  setTheme(t){document.body.classList.toggle("dark",t==="dark");D.redraw()},
+  toggleZen:toggleZen,
+  nudge(dy){D.nudge(0,dy)},                             // the title bar was hidden/shown: keep the drawing where it was
+  dump:D.dump,
+  load(j){editing=false;D.load(j)},
+  // reopen a picture that was saved into a note: what was on the board stays one Undo away
+  editDrawing(scene){D.finish();D.load(scene,{undoable:true,center:true});editing=true;onSel(0)},
+  setEditing(b){editing=!!b;onSel(D.hasSel?1:0)},
+  zoomBy(f,x,y){D.zoomBy(f,x,y)},                       // touchpad pinch / Ctrl+wheel, forwarded by Python
+  setPhoto:setPhoto,                                    // Grimoire: add a picture (url on Anki's server, or a data URL)
+  hasPhoto(){return D.hasPictures()},
+  swapSrc(a,b){D.swapSrc(a,b)}
+};
+setTool("pen");D.resize();onSel(0);renderGridMenu();applyZen();updateZenTip();
+send("calidraw:ready");if(zenHidden)send("calidraw:zen:1");
+})();
+</script></body></html>

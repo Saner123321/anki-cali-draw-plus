@@ -1,0 +1,8 @@
+{
+  "package": "anki_cali_draw",
+  "name": "Anki-Cali Draw",
+  "human_version": "1.0.0",
+  "homepage": "https://github.com/enceladcs/anki-cali-draw",
+  "min_point_version": 50,
+  "conflicts": []
+}

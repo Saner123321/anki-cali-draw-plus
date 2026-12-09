@@ -242,10 +242,12 @@ function engine(o){
   let owner=null, lastPen=-Infinity, seenPen=false, viewFrame=0, touchStarted=false;
   let accelerated=!docMode&&S.hardwareAcceleration!==false, rasterView=null, sharpenTimer=0;
   let gpu=null,gpuTried=false,rasterExact=true,rasterDirty=false,liveInk=null,inkFrame=0;
+  let viewDetailPending=false;
   let rasterOutput=base;
   let cpu=!docMode&&window.CaliPlusGpuTiles
     ?CaliPlusGpuTiles.create(base,drawEl,intersectsRaster,()=>{dropCpu();redraw()},false):null;
   const strokeBounds=new WeakMap();
+  const sceneBounds=new WeakMap();
   let cursor="",cursorKey="",edit=null;
   const textHost=o.textHost||document.body;
   const textSizeForWidth=()=> (8+4*width)/view.z;
@@ -371,12 +373,16 @@ function engine(o){
     const transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
     if(rasterOutput.style.transform!==transform)rasterOutput.style.transform=transform;
   }
-  function intersectsRaster(stroke,left,top,right,bottom){
+  function rasterBounds(stroke){
     let box=strokeBounds.get(stroke);
     if(!box){
       box=bounds([stroke]);
       strokeBounds.set(stroke,box);
     }
+    return box;
+  }
+  function intersectsRaster(stroke,left,top,right,bottom){
+    const box=rasterBounds(stroke);
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
   }
   function paintBase(skip,exact=true){
@@ -405,16 +411,23 @@ function engine(o){
     if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0}
     clearTimeout(sharpenTimer);
     sync();paintBase(skip);
-    if(hooks.zoom)hooks.zoom(view.z);
+    viewDetailPending=false;
+    hooks.zoom?.(view.z,true);
     renderTop();
     layoutText();
   }
   function sharpenSoon(){
     clearTimeout(sharpenTimer);
-    if(!tileRenderer()||!rasterView||(rasterExact&&rasterView.z===view.z))return;
+    const inkNeedsDetail=tileRenderer()&&rasterView&&(!rasterExact||rasterView.z!==view.z);
+    if(!inkNeedsDetail&&!viewDetailPending)return;
     sharpenTimer=setTimeout(()=>{
-      if(!drag&&!touches.size)redraw();
-    },140);
+      if(drag||touches.size)return;
+      if(inkNeedsDetail)redraw();
+      else{
+        hooks.zoom?.(view.z,true);
+        viewDetailPending=false;
+      }
+    },160);
   }
   function renderView(){
     const diagnostic=performanceProbe?.active;
@@ -428,17 +441,37 @@ function engine(o){
     if(!tileRenderer()||!rasterView){redraw(skip);return}
     const scale=view.z/rasterView.z;
     const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
-    if(scale<.8||scale>1.55||x>0||y>0||
-       x+rasterOutput.width/dpr*scale<innerWidth||y+rasterOutput.height/dpr*scale<innerHeight){
+    const right=x+rasterOutput.width/dpr*scale,bottom=y+rasterOutput.height/dpr*scale;
+    const coversViewport=x<=0&&y<=0&&right>=innerWidth&&bottom>=innerHeight;
+    if(!coversViewport&&(scale===1||!coversVisibleInk(x,y,right,bottom))){
       paintBase(skip,false);
     }else{
       if(rasterDirty&&!renderTiles(skip,false)){redraw(skip);return}
       placeBase(x,y,scale);
     }
-    if(hooks.zoom)hooks.zoom(view.z);
+    viewDetailPending=!!hooks.zoom?.(view.z,false);
     if(kind==="draw"||kind==="marquee"||skip||(selBox&&showSel&&tool==="select"))renderTop();
     layoutText();
     sharpenSoon();
+  }
+  function coversVisibleInk(x,y,right,bottom){
+    // Zooming out can uncover blank margins around a short drawing. Keep the
+    // current pixels if every stroke visible at the new scale is covered.
+    let inkBounds=sceneBounds.get(els);
+    if(!inkBounds){
+      let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+      for(const stroke of els){
+        const [x0,y0,x1,y1]=rasterBounds(stroke);
+        left=Math.min(left,x0);top=Math.min(top,y0);right=Math.max(right,x1);bottom=Math.max(bottom,y1);
+      }
+      inkBounds=[left,top,right,bottom];
+      sceneBounds.set(els,inkBounds);
+    }
+    const [x0,y0,x1,y1]=inkBounds;
+    const left=Math.max(0,view.x+x0*view.z),top=Math.max(0,view.y+y0*view.z);
+    const visibleRight=Math.min(innerWidth,view.x+x1*view.z),visibleBottom=Math.min(innerHeight,view.y+y1*view.z);
+    return visibleRight<=left||visibleBottom<=top||
+      (x<=left&&y<=top&&right>=visibleRight&&bottom>=visibleBottom);
   }
   function queueView(){
     if(viewFrame)return;

@@ -189,7 +189,9 @@ window.CaliPlusGpuTiles = (function () {
       let painted = 0, uploads = 0;
       const scale = view.z * dpr;
       const ratio = scale / rasterScale;
-      const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .8 || ratio > 1.55;
+      // Reuse tiles as long as the preview scale won't make the viewport span
+      // too many source tiles. Paint at the exact scale when zooming stops.
+      const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .6 || ratio > 2.5;
       if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale) clear();
       cancelRasterFrame();
       if (replaceScale) rasterScale = scale;

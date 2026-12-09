@@ -6,7 +6,7 @@
 html,body{margin:0;height:100%;overflow:hidden;background:transparent;touch-action:none}
 /* background layer: its opacity is the 'blackboard opacity'; ink and toolbars stay solid */
 #paper{position:fixed;inset:0;overflow:hidden;background:var(--bg,#fff);opacity:var(--bgop,1);z-index:-1;pointer-events:none}
-#paper-rules{display:none;position:absolute;inset:-32px 0 0;background-image:linear-gradient(#7895c5 1px,transparent 1px);background-size:100% 32px;will-change:transform}
+#paper-rules{display:none;position:absolute;inset:0 0 auto;height:calc(167% + 32px);background-image:linear-gradient(#7895c5 1px,transparent 1px);background-size:100% 32px;transform:translateY(-32px);transform-origin:0 0;will-change:transform}
 body.ruled #paper-rules{display:block}
 body.dark{--bg:#121212}
 body.dark #paper-rules{background-image:linear-gradient(#667eaa 1px,transparent 1px)}
@@ -125,30 +125,33 @@ btn($("zoombar"),svg(P.plus),"Zoom in",()=>zc(1.5));
 const zl=btn($("zoombar"),"1\u00d7","Reset zoom to 1\u00d7",()=>D.zoomAt(innerWidth/2,innerHeight/2,1));zl.id="zlabel";
 btn($("zoombar"),svg(P.fit),"Fit drawing (or selection) in view",D.fit);
 const rules=$("paper-rules");
-let ruleStep=32,ruleOffset=0;
-function updatePaper(){
-  if(S.paper!=="ruled")return;
+let ruleStep=32,ruleY=-32,ruleScale=1;
+function updatePaper(exact){
+  if(S.paper!=="ruled")return false;
   const step=32*D.view.z,offset=((D.view.y%step)+step)%step;
-  // Paint one extra row above the viewport. A pan can reuse those pixels
-  // by moving this layer while the outer paper clips it to the window.
-  if(step!==ruleStep){
+  const ratio=step/ruleStep;
+  // Let the compositor stretch the ruled pattern through most zoom gestures.
+  // The extra height keeps it covering the viewport when shrinking to 60%.
+  if((exact&&step!==ruleStep)||ratio<.6||ratio>2.5){
     ruleStep=step;
-    rules.style.top=-step+"px";
+    rules.style.height=`calc(167% + ${step}px)`;
     rules.style.backgroundSize="100% "+step+"px";
   }
-  if(offset!==ruleOffset){
-    ruleOffset=offset;
-    rules.style.transform=`translate3d(0,${offset}px,0)`;
+  const y=offset-step,scale=step/ruleStep;
+  if(y!==ruleY||scale!==ruleScale){
+    ruleY=y;ruleScale=scale;
+    rules.style.transform=`translate3d(0,${y}px,0) scaleY(${scale})`;
   }
+  return scale!==1;
 }
 let shownZoom;
-function updateZoomUI(z){
+function updateZoomUI(z,exact){
   if(z!==shownZoom){
     shownZoom=z;
     $("zlabel").textContent=(+z.toFixed(z<10?2:1))+"\u00d7";
     $("zslider").value=Math.log(z);
   }
-  updatePaper();
+  return updatePaper(exact);
 }
 
 /* ---------- zen mode: hide every tool ---------- */
@@ -214,7 +217,7 @@ window.ankiBridge={
     D.configureInput();
     if("hardwareAcceleration" in o)D.setAcceleration(S.hardwareAcceleration!==false);
     if("opacity" in o)bgop(S.opacity);
-    if("paper" in o){document.body.classList.toggle("ruled",S.paper==="ruled");updatePaper()}
+    if("paper" in o){document.body.classList.toggle("ruled",S.paper==="ruled");updatePaper(true)}
     if("penWidth" in o)widthControl.restore(S.penWidth);
     if("strings" in o){L.refresh(document);onSel(D.hasSel?1:0)}
     if("favs" in o||"strings" in o){renderSwatches();picker.renderFavs()}

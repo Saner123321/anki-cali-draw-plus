@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.2.6
+
+### 简体中文
+
+- 双指捏合和 Ctrl＋滚轮连续缩放时，优先缩放已绘好的笔迹和横线图层。缩小露出已有笔迹时补绘相应区域，手势结束后按最终倍率恢复清晰绘制。
+
+### English
+
+- Reuse the existing ink and ruled-paper layers during pinch and Ctrl+wheel zoom. Render newly visible ink when needed, and sharpen the drawing and ruling at the final scale when the gesture ends.
+
 ## v0.2.5
 
 ### 简体中文

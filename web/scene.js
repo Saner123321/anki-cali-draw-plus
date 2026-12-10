@@ -5,7 +5,7 @@ window.CaliPlusScene=(function(){
   const xml=text=>text.replace(/[<>&]/g,c=>({"<":"&lt;",">":"&gt;","&":"&amp;"}[c]));
 
   function model(list){
-    const keys=["t","c","w","p","pen","hl","closed","ps","s","fs","a"];
+    const keys=["t","c","w","p","pen","hl","closed","f","ps","s","fs","a"];
     return list.map(stroke=>{
       const entry={};
       for(const key of keys)if(key in stroke)entry[key]=stroke[key];

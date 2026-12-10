@@ -4,7 +4,7 @@
 
 Anki-Cali Draw Plus is a desktop Anki handwriting add-on based on Anki-Cali Draw. Write with a stylus on an infinite canvas, save your ink to a card, and reopen it whenever you need to edit. You can also copy strokes to another canvas or note and keep editing them there.
 
-Thanks to the original author for developing and sharing the add-on. [Original add-on on AnkiWeb (1205964508)](https://ankiweb.net/shared/info/1205964508)
+Thanks to enceladcs for developing and sharing Anki-Cali Draw. [Original add-on on AnkiWeb (1205964508)](https://ankiweb.net/shared/info/1205964508) · [Original GitHub repository](https://github.com/enceladcs/anki-cali-draw)
 
 ## Plus features
 
@@ -13,7 +13,7 @@ Thanks to the original author for developing and sharing the add-on. [Original a
 - **Editable SVG strokes.** Reopen a drawing after inserting it into a card to select, move, or erase individual strokes and keep drawing.
 - **Copy and paste editable ink.** Copy a selection or a whole canvas and keep editing the strokes after pasting into another canvas or Anki note.
 - **Pen cursor and remembered thickness.** Change the cursor shape and size, or hide it. The canvas remembers the last pen thickness you selected.
-- **Editable text and original drawing support.** Type on the blackboard or review overlay. Reopen Plus drawings and original Anki-Cali Draw 1.8.0 editable PNGs.
+- **Editable text, highlighting and filled rectangles.** Use these tools on the blackboard or review overlay, and edit the saved objects individually.
 
 ## Install and use
 
@@ -54,7 +54,7 @@ While reviewing, use `Ctrl+Alt+Shift+E` to open the blackboard or `Ctrl+Alt+Shif
 
 The note editor caches local bitmap previews of large SVGs for scrolling and typing. The field keeps the original SVG reference so you can reopen the ink for editing. Preview files stay out of Anki media sync.
 
-Choose editable SVG or PNG for new drawings under **Settings → Save to card → Picture → New drawings**. SVG is the default. PNG embeds the drawing model in a raster preview and is also used by the original add-on from 1.8.0. Updating an existing drawing keeps its format.
+Choose editable SVG or PNG for new drawings under **Settings → Save to card → Picture → New drawings**. SVG is the default. PNG embeds the drawing model in a raster preview. Updating an existing drawing keeps its format. Plus can reopen ink-only PNGs from the original Blackboard 1.8.0 and Grimoire 1.0.0, including filled shapes and text. Use the original Grimoire to edit drawings with picture layers.
 
 A note field references an SVG in Anki media through a standard `<img>` tag. The original Canvas drawing routines generate the SVG paths. Versioned JSON inside the file stores world coordinates, raw and smoothed stylus pressure, color, width, and stroke type. The desktop editor reads this JSON to restore editable strokes. Other clients can display the SVG as an ordinary image without the drawing add-on.
 
@@ -68,7 +68,7 @@ In the default touch mode, fingers navigate the canvas. When the stylus touches 
 
 ## Build and maintain the upstream snapshot
 
-Run `python build.py` to create an installable package. The `upstream/ankiweb` branch holds original release snapshots, starting with 1.3.2. Anki-Cali Draw 1.8.0 is tagged `upstream-1205964508-1796382720`. Import later releases without local `meta.json`, user settings or caches. Adapt the verified upstream changes on `main` and rerun the desktop and sync tests.
+Run `python build.py` to create an installable package. The `upstream/ankiweb` branch holds original release snapshots, starting with 1.3.2. Anki-Cali Draw 1.8.0 is tagged `upstream-1205964508-1796382720`. The `upstream/github` branch preserves the author's Grimoire 1.0.0 source baseline. Adapt verified upstream changes on `main` and rerun the desktop and sync tests.
 
 To release Plus, update `human_version` in `manifest.json` and add notes for that version to `CHANGELOG.md`. Commit and push the matching `vX.Y.Z` tag. GitHub Actions builds the package and publishes that version's notes on GitHub Releases. Original AnkiWeb updates can be installed separately. Bringing their changes into Plus uses the upstream import process.
 

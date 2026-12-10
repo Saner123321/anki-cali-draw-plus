@@ -1,5 +1,17 @@
 # 更新日志 · Changelog
 
+## v0.2.7
+
+### 简体中文
+
+- 连续缩小时先准备覆盖更广的笔迹预览，减少视野扩大时重复补绘。停手后保留预览，清晰笔迹准备好后一次性切换。
+- 借鉴 enceladcs 的 Grimoire 1.0.0，支持实心矩形及其 SVG、PNG 和可编辑复制；画板工具栏上可直接选择荧光笔。可重开原版 Grimoire 的纯笔迹 PNG。
+
+### English
+
+- Use a wider ink preview during zoom out to reduce repeated repainting as the view expands. Keep that preview visible until the full-detail backing is ready.
+- Adapt filled rectangles from enceladcs's Grimoire 1.0.0, including editable SVG, PNG, and copy. The blackboard now exposes the highlighter in the tools bar and can reopen ink-only Grimoire PNGs.
+
 ## v0.2.6
 
 ### 简体中文

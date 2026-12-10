@@ -347,6 +347,45 @@ def text_workflow(mw, board):
         js(board.web, f"ankiBridge.load({json.dumps(original)});dispatchEvent(new KeyboardEvent('keydown',{{key:'p'}}))")
 
 
+def filled_rectangle_workflow(board):
+    from unittest.mock import patch
+    from xml.etree import ElementTree
+
+    from anki_cali_draw_plus import drawing_clipboard as clip
+    from anki_cali_draw_plus.drawing_media import load_clipboard_svg
+
+    original = js(board.web, "ankiBridge.dump()")
+    clipboard = MemoryClipboard()
+    try:
+        js(board.web, """(() => {
+          ankiBridge.load("");
+          dispatchEvent(new KeyboardEvent("keydown", {key:"f"}));
+          document.querySelector('[data-cali-tip="Filled rectangle"]').click();
+          const top = document.getElementById("top");
+          window.drawTest = (type, x, y, buttons) => top.dispatchEvent(new PointerEvent(type, {
+            pointerId:726, pointerType:"mouse", button:0, buttons, clientX:x, clientY:y,
+          }));
+          drawTest("pointerdown", 120, 140, 1);
+          drawTest("pointermove", 240, 240, 1);
+          drawTest("pointerup", 240, 240, 0);
+        })()""")
+        stroke = json.loads(js(board.web, "ankiBridge.dump()"))[0]
+        assert stroke["t"] == "rect" and stroke["f"] is True
+        with patch.object(clip, "_clipboard", return_value=clipboard):
+            js(board.web, whole("Copy"))
+            mime = until(clipboard.mimeData, "copy filled rectangle as editable SVG")
+            svg = bytes(mime.data(clip.DRAWING_MIME))
+            assert mime.hasImage() and any(path.get("fill", "").startswith("#")
+                                          for path in ElementTree.fromstring(svg).findall(".//{*}path"))
+            assert json.loads(load_clipboard_svg(svg)[1])[0]["f"] is True
+        js(board.web, """dispatchEvent(new KeyboardEvent("keydown", {key:"e"}));
+          drawTest("pointerdown", 180, 190, 1);drawTest("pointerup", 180, 190, 0);""")
+        assert not json.loads(js(board.web, "ankiBridge.dump()") or "[]")
+    finally:
+        js(board.web, f"delete window.drawTest;ankiBridge.load({json.dumps(original)});"
+                      "dispatchEvent(new KeyboardEvent('keydown',{key:'p'}))")
+
+
 def upstream_png_review(mw, addon):
     import importlib
     from types import SimpleNamespace
@@ -354,7 +393,7 @@ def upstream_png_review(mw, addon):
 
     from aqt.qt import QBuffer, QIODevice, QImage, QInputDialog, QMenu, QUrl
     from anki_cali_draw_plus import drawing_clipboard as clip
-    from anki_cali_draw_plus.drawing_media import drawing_refs, read_scene, read_png
+    from anki_cali_draw_plus.drawing_media import drawing_refs, load_png_scene, read_scene, read_png
 
     col = mw.col
     original_addon = importlib.import_module("1205964508.blackboard")
@@ -363,8 +402,18 @@ def upstream_png_review(mw, addon):
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
     assert image.save(buffer, "PNG")
-    text = {"t": "text", "c": "#102030", "fs": 16, "p": [[30, 20]], "s": "Upstream 1.8\n文字"}
-    payload = original_addon.png_with_scene(bytes(buffer.data()), json.dumps({"app":"anki-cali-draw","v":1,"els":[text]}))
+    text = {"t": "text", "c": "#102030", "fs": 16, "p": [[30, 20]], "s": "Upstream\n文字"}
+    rectangle = {"t": "rect", "f": True, "c": "#152535", "w": 2, "p": [[32, 48], [90, 75]]}
+    payload = original_addon.png_with_scene(
+        bytes(buffer.data()), json.dumps({"app": "anki-cali-draw", "v": 1, "els": [text, rectangle]}))
+    with_picture = original_addon.png_with_scene(
+        bytes(buffer.data()), json.dumps({"app": "anki-cali-draw", "v": 1, "els": [text, {"t": "img"}]}))
+    try:
+        load_png_scene(with_picture)
+    except ValueError as error:
+        assert "picture layers" in str(error)
+    else:
+        raise AssertionError("Plus opened a PNG while dropping its image layers")
     old = col.media.write_data(f"cali-draw-{time.time_ns()}.png", payload)
     deck = col.decks.id("Cali Plus Test")
     note = col.new_note(col.models.by_name("Basic"))
@@ -390,7 +439,8 @@ def upstream_png_review(mw, addon):
                       addon._editor_board._target.drawing.filename == old and addon._editor_board, "PNG opened from reviewer")
     assert json.loads(js(board.web, "ankiBridge.dump()"))[0]["s"] == text["s"]
     updated_text = {**text,"s":"Plus 更新 <&"}
-    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text]))})")
+    assert json.loads(js(board.web, "ankiBridge.dump()"))[1]["f"] is True
+    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text, rectangle]))})")
     js(board.web, whole("Update drawing"))
     def changed():
         ref = drawing_refs("Front", col.get_note(note.id)["Front"])[0]
@@ -398,15 +448,15 @@ def upstream_png_review(mw, addon):
     saved = until(changed, "selected reviewer reference updated")
     until(lambda: board._target.drawing.filename == saved.filename, "reviewer PNG save acknowledged")
     assert saved.filename.endswith(".png") and saved.filename.startswith("cali-plus-")
-    assert json.loads(read_scene(col, saved.filename)) == [updated_text]
-    assert json.loads(original_addon.scene_from_png(read_png(col, saved.filename)))["els"][0]["s"] == updated_text["s"]
+    assert json.loads(read_scene(col, saved.filename)) == [updated_text, rectangle]
+    assert json.loads(original_addon.scene_from_png(read_png(col, saved.filename)))["els"] == [updated_text, rectangle]
     previous = saved.filename
     updated_text["s"] += " again"
-    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text]))})")
+    js(board.web, f"ankiBridge.load({json.dumps(json.dumps([updated_text, rectangle]))})")
     js(board.web, whole("Update drawing"))
     saved = until(lambda: (ref := changed()) and ref.filename != previous and ref, "second save from the same reviewer drawing")
     until(lambda: board._target.drawing.filename == saved.filename, "second review save acknowledged")
-    assert json.loads(read_scene(col, saved.filename)) == [updated_text]
+    assert json.loads(read_scene(col, saved.filename)) == [updated_text, rectangle]
     until(lambda: js(reviewer.web, f'Array.from(document.images).some(i=>i.src.endsWith("{saved.filename}"))'),
           "updated PNG appeared in the reviewer")
     current = col.get_note(note.id)
@@ -481,6 +531,7 @@ def review_tools(mw, addon, note):
         assert mime.hasImage() and mime.hasFormat(clip.DRAWING_MIME)
     native_wheel_zoom(board)
     text_workflow(mw, board)
+    filled_rectangle_workflow(board)
     board.web.eval((ROOT / "tests/erase_navigation.js").read_text())
     erase = until(lambda: js(board.web, "window.eraseNavigationCheck || null"), "large drawing erase")
     assert "error" not in erase, erase
@@ -848,7 +899,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.5"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.6"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)

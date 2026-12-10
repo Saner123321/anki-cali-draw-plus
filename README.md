@@ -4,7 +4,7 @@
 
 Anki-Cali Draw Plus 是基于 Anki-Cali Draw 的桌面 Anki 手写插件。用触控笔在无限画布上写下笔记，把笔迹存入卡片后，随时可以重新打开编辑，也可以复制到其他画板或笔记继续修改。
 
-感谢 Anki-Cali Draw 原作者开发并分享了这个插件。 [AnkiWeb 上的原版（1205964508）](https://ankiweb.net/shared/info/1205964508)
+感谢 enceladcs 开发并分享 Anki-Cali Draw。 [AnkiWeb 上的原版（1205964508）](https://ankiweb.net/shared/info/1205964508) · [原作者的 GitHub 仓库](https://github.com/enceladcs/anki-cali-draw)
 
 ## Plus 功能
 
@@ -13,7 +13,7 @@ Anki-Cali Draw Plus 是基于 Anki-Cali Draw 的桌面 Anki 手写插件。用�
 - **可重新编辑的 SVG 笔迹**。插入卡片后仍可重新打开，逐笔选择、移动、擦除或继续绘制。
 - **复制可编辑笔迹**。可复制选中的几笔或整张画板，粘贴到另一张画板或 Anki 笔记后继续编辑。
 - **笔尖光标与粗细记忆**。可调整光标形状和大小，也可隐藏光标。画板会记住上次选择的笔尖粗细。
-- **文字与原版绘图兼容**。在画板或复习批注中键入多行文字。可右键重开 Plus 绘图或原版 1.8.0 的可编辑 PNG。
+- **文字、荧光笔和实心矩形**。在画板和复习批注中使用这些工具，已保存的图形可单独编辑。
 
 ## 使用
 
@@ -54,7 +54,7 @@ Plus 有自己的 **工具 → Anki-Cali Draw Plus → Check for updates (GitHub
 
 编辑器会在后台缓存大型 SVG 的本机位图预览，方便滚动和打字。字段仍保存原 SVG，右键可继续编辑原笔迹，位图预览不进入 Anki 媒体同步。
 
-在 **设置 → 保存到卡片 → 图片 → 新绘图格式** 可选可编辑 SVG 或 PNG。SVG 适合频繁放大，PNG 使用位图预览并把可编辑模型嵌在同一个文件中。已有绘图更新时沿用原格式。本版可重开原版 1.8.0 的可编辑 PNG，并保留文字、颜色和原文件保存的压感数据。
+在 **设置 → 保存到卡片 → 图片 → 新绘图格式** 可选可编辑 SVG 或 PNG。SVG 适合频繁放大，PNG 使用位图预览并把可编辑模型嵌在同一个文件中。已有绘图更新时沿用原格式。Plus 可重开原版 Blackboard 1.8.0 和 Grimoire 1.0.0 的纯笔迹 PNG，并保留实心矩形、文字、颜色和已保存的压感数据。包含照片等图片图层的绘图请用原版 Grimoire 编辑。
 
 字段通过普通 `<img>` 引用 Anki 媒体里的一个 SVG。SVG 路径由原 Canvas 绘制例程生成，内嵌的版本化 JSON 保存世界坐标、设备报告的原始压力、渲染使用的平滑压力、颜色、宽度和笔迹类型。桌面编辑器只读取 JSON 模型。卡片的 HTML 和 SVG 路径足以显示图片，手机无需安装绘图插件。
 
@@ -68,7 +68,7 @@ Plus 有自己的 **工具 → Anki-Cali Draw Plus → Check for updates (GitHub
 
 ## 构建和更新上游
 
-运行 `python build.py` 生成安装包。`upstream/ankiweb` 保留 AnkiWeb 的原始发行包，初始基线为 1.3.2，原版 1.8.0 标签为 `upstream-1205964508-1796382720`。导入新版时排除本机 `meta.json`、用户配置和缓存。Plus 在 `main` 适配经过验证的上游改动，再运行桌面和同步测试。
+运行 `python build.py` 生成安装包。`upstream/ankiweb` 保留 AnkiWeb 的原始发行包，初始基线为 1.3.2，原版 1.8.0 标签为 `upstream-1205964508-1796382720`。`upstream/github` 从原作者仓库保留 Grimoire 1.0.0 的源码基线。Plus 在 `main` 适配经过验证的上游改动，再运行桌面和同步测试。
 
 发布 Plus 时更新 `manifest.json` 的 `human_version`，在 `CHANGELOG.md` 中添加同版本的更新说明，再提交并推送对应的 `vX.Y.Z` 标签。GitHub Actions 会构建安装包并把该版本的说明发布到 GitHub Releases。原版的 AnkiWeb 更新可以独立安装，合并进 Plus 需要走上游导入流程。
 

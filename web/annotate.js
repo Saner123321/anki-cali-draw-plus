@@ -46,7 +46,8 @@ function setLive(v){D.endInput();live=v;top.classList.toggle("live",v);modeBtn.c
 sep();
 const tb={};
 function setTool(t){D.setTool(t);for(const k in tb)tb[k].classList.toggle("on",k===t);if(!live)setLive(true)}
-[["select","Select / move / resize / rotate"],["pen","Pen"],["hl","Highlighter"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["text","Text"]]
+[["select","Select / move / resize / rotate"],["pen","Pen"],["hl","Highlighter"],["line","Line"],["arrow","Arrow"],
+ ["rect","Rectangle"],["box","Filled rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["text","Text"]]
  .forEach(([t,h])=>tb[t]=btn(t==="text"?"T":svg(t==="select"?P.move:P[t]),h,()=>setTool(t)));
 sep();
 

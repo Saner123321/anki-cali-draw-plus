@@ -10,6 +10,7 @@ const P={
  hl:'<path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
  line:'<path d="M5 19L19 5"/>',arrow:'<path d="M5 19L19 5M9 5h10v10"/>',
  rect:'<rect x="4" y="5" width="16" height="14" rx="2"/>',ellipse:'<ellipse cx="12" cy="12" rx="9" ry="7"/>',
+ box:'<rect x="4" y="5" width="16" height="14" rx="2" fill="currentColor"/>',
  eraser:'<path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/>',
  hand:'<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
  move:'<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>',
@@ -310,6 +311,7 @@ function engine(o){
       else{ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);
         if(e.t==="arrow"){const a=Math.atan2(y2-y1,x2-x1),h=10+e.w*2;for(const s of[-.5,.5]){ctx.moveTo(x2,y2);ctx.lineTo(x2-h*Math.cos(a+s),y2-h*Math.sin(a+s))}}}
     }
+    if(e.f)ctx.fill();
     ctx.stroke();ctx.globalAlpha=1;
   }
   function sizeBase(){
@@ -432,7 +434,7 @@ function engine(o){
     renderTop();
     layoutText();
   }
-  function sharpenSoon(){
+  function sharpenSoon(delay=160){
     clearTimeout(sharpenTimer);
     const inkNeedsDetail=tileRenderer()&&rasterView&&(!rasterExact||rasterView.z!==view.z);
     if(!inkNeedsDetail&&!viewDetailPending)return;
@@ -441,7 +443,7 @@ function engine(o){
       if(inkNeedsDetail)refineZoom();
       hooks.zoom?.(view.z,true);
       viewDetailPending=false;
-    },160);
+    },delay);
   }
   function cancelRefinement(){
     if(refining){refining.cancel();refining=null}
@@ -602,7 +604,8 @@ function engine(o){
   function erase(x,y){
     const radius=ER/view.z,erased=[];
     const remaining=els.filter((stroke,index)=>{
-      if(!intersectsRaster(stroke,x-radius,y-radius,x+radius,y+radius)||!hit(stroke,x,y,ER))return true;
+      if(!intersectsRaster(stroke,x-radius,y-radius,x+radius,y+radius)||
+         !(hit(stroke,x,y,ER)||(stroke.f&&hitSelect(stroke,x,y))))return true;
       erased.push([stroke,index]);
       return false;
     });
@@ -815,6 +818,7 @@ function engine(o){
     if(touch&&(fingerPans||touches.size)){
       e.preventDefault();
       finishText();
+      cancelRefinement();
       if(touches.size<2){touches.set(e.pointerId,{x:e.clientX,y:e.clientY});capture(e.pointerId)}
       return;
     }
@@ -826,6 +830,7 @@ function engine(o){
     }
     if(pen){seenPen=true;lastPen=performance.now();resetTouches()}
     if(touches.size)return;
+    cancelRefinement();
     flushView();
     if(edit){finishText();e.preventDefault();return}
     if(tool==="text"&&e.button===0&&!space){
@@ -849,7 +854,7 @@ function engine(o){
     const id=newId();
     drag={k:"draw",el:(tool==="pen"||tool==="hl")
       ?{id:id,t:"pen",hl:tool==="hl",c:color,w:w,pen:usePressure,ps:usePressure?S.pressure:0,p:[[x,y,raw||.5,raw]]}
-      :{id:id,t:tool,c:color,w:width/view.z,p:[[x,y],[x,y]]}};
+      :{id:id,t:tool==="box"?"rect":tool,...(tool==="box"?{f:true}:{}),c:color,w:width/view.z,p:[[x,y],[x,y]]}};
   });
   function startSelect(e,x,y){
     const h=sel.size?handleAt(x,y):null;
@@ -951,7 +956,7 @@ function engine(o){
     if(touches.delete(e.pointerId)&&!touches.size){
       touchStarted=false;
       flushView();
-      sharpenSoon();
+      sharpenSoon(0);
     }
     if(owner&&e.pointerId===owner.id){
       if(e.type==="pointerup"&&drag&&drag.k==="marquee")updateMarqueeEnd(drag,e);

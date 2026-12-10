@@ -90,7 +90,8 @@ def _stroke_model(strokes) -> str:
                 raise ValueError("Invalid drawing text.")
         elif not _number(width, 1e8) or width <= 0:
             raise ValueError("Invalid stroke width.")
-        if any(k in stroke and type(stroke[k]) is not bool for k in ("pen", "hl", "closed")):
+        if (any(k in stroke and type(stroke[k]) is not bool for k in ("pen", "hl", "closed", "f"))
+                or (stroke.get("f") and not (kind in ("rect", "ellipse") or (kind == "poly" and stroke.get("closed"))))):
             raise ValueError("Invalid stroke flags.")
         if "ps" in stroke and (not _number(stroke["ps"], 1) or stroke["ps"] < 0):
             raise ValueError("Invalid pressure strength.")
@@ -103,7 +104,7 @@ def _stroke_model(strokes) -> str:
                     or not all(_number(v, 1) and v >= 0 for v in point[2:])):
                 raise ValueError("Invalid stroke coordinates or pressure.")
     # Keep the drawing model independent of any SVG or unknown JSON properties.
-    keys = ("t", "c", "w", "p", "pen", "hl", "closed", "ps", "s", "fs", "a")
+    keys = ("t", "c", "w", "p", "pen", "hl", "closed", "f", "ps", "s", "fs", "a")
     return json.dumps([{key: s[key] for key in keys if key in s} for s in strokes], separators=(",", ":"))
 
 
@@ -155,7 +156,10 @@ def load_png_scene(png: bytes) -> tuple[int, str]:
     width = found.get("width", max(1, struct.unpack_from(">I", png, 16)[0] // 2))
     if type(width) is not int or not 1 <= width <= 16384:
         raise ValueError("Invalid drawing size.")
-    return width, _stroke_model(found.get("els"))
+    strokes = found.get("els")
+    if isinstance(strokes, list) and any(isinstance(stroke, dict) and stroke.get("t") == "img" for stroke in strokes):
+        raise ValueError("This drawing contains picture layers. Open it in the original Anki-Cali Draw Grimoire.")
+    return width, _stroke_model(strokes)
 
 
 def embed_png_scene(png: bytes, model: list, width: int) -> bytes:

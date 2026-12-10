@@ -70,7 +70,8 @@ function toast(m){const t=$("toast");t.textContent=tr(m);t.classList.add("show")
 /* ---------- tools ---------- */
 const tbtn={};
 function setTool(t){D.setTool(t);for(const k in tbtn)tbtn[k].classList.toggle("on",k===t)}
-[["select","Select / move / resize / rotate"],["pen","Pen"],["line","Line"],["arrow","Arrow"],["rect","Rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["hand","Pan"]]
+[["select","Select / move / resize / rotate"],["pen","Pen"],["hl","Highlighter"],["line","Line"],["arrow","Arrow"],
+ ["rect","Rectangle"],["box","Filled rectangle"],["ellipse","Ellipse"],["eraser","Eraser"],["hand","Pan"]]
  .concat([["text","Text"]])
  .forEach(([t,h])=>tbtn[t]=btn($("tools"),t==="text"?"T":svg(t==="hand"?P.hand:P[t]),h,()=>setTool(t)));
 sep($("tools"));

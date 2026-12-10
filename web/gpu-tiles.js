@@ -6,6 +6,7 @@ window.CaliPlusGpuTiles = (function () {
   const SIZE = TILE + 2 * GUTTER;
   const CACHE_TILES = 36;
   const RASTER_BUDGET_MS = 4;
+  const SHARPEN_BUDGET_MS = 7;
   const performanceProbe = window.CaliPlusPerformance;
 
   function makeProgram(gl) {
@@ -212,7 +213,9 @@ window.CaliPlusGpuTiles = (function () {
       const position = [x, y, w, h, step].join(",");
       const visible = [];
       let changed = (exact && !present) || composite !== position;
-      const deadline = performance.now() + RASTER_BUDGET_MS;
+      // Refinement happens after input stops and leaves the visible preview in
+      // place, so it can spend more of the frame on raster work.
+      const deadline = performance.now() + (present ? SHARPEN_BUDGET_MS : RASTER_BUDGET_MS);
       let pending = false;
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {

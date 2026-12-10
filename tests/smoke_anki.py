@@ -899,7 +899,7 @@ def github_update(mw, addon):
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.6"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.7"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -1013,6 +1013,9 @@ def tall_drawing_in_preview_and_review(mw):
 
 
 def media_cleanup(mw, note):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
     from anki_cali_draw_plus.drawing_media import media_name
     from anki_cali_draw_plus.media_cleanup import cleanup_previous_session, find_unused, queue_media_check, trash_unused
 
@@ -1039,10 +1042,21 @@ def media_cleanup(mw, note):
         assert not (folder / obsolete).exists() and all((folder / name).exists() for name in sample - {obsolete})
         col.media.restore_trash()
         assert (folder / obsolete).exists()
+        note["Back"] += "<!-- unsynced edit -->"
+        col.update_note(note)
+        assert col.undo_status().undo
         queue_media_check(callback, in_template, in_note_link)
         cleanup_previous_session()
-        until(lambda: not (folder / callback).exists(), "obsolete drawing moved to media trash")
+        pause(3300)
+        assert col.undo_status().undo and (folder / callback).exists() and (folder / obsolete).exists()
+        # This test is running mid-session. Simulate the empty history of
+        # a fresh offline profile to exercise its scheduled startup sweep.
+        with patch.object(col, "undo_status", return_value=SimpleNamespace(undo="", redo="")):
+            cleanup_previous_session()
+            until(lambda: not (folder / callback).exists() and not (folder / obsolete).exists(),
+                  "offline cleanup includes both queued and older unused drawings")
         assert (folder / in_template).exists() and (folder / in_note_link).exists()
+        assert (folder / foreign).exists(), "cleanup touched another add-on's SVG"
     finally:
         note["Back"] = back
         col.update_note(note)
@@ -1055,12 +1069,16 @@ def media_cleanup_sync(mw, nid, endpoint):
     from urllib.parse import urlsplit
 
     from aqt.sync import full_upload
+    from aqt.qt import QBuffer, QImage, QIODevice
     from aqt.utils import tr
     from anki_cali_draw_plus.drawing_media import media_name
-    from anki_cali_draw_plus.media_cleanup import queue_media_check
 
     assert urlsplit(endpoint).hostname == "127.0.0.1", "Use an isolated local sync server"
     completions = []
+    errors = []
+
+    def record_sync_error(_mw, error):
+        errors.append(error)
 
     def media_progress(progress):
         if progress == tr.sync_media_complete():
@@ -1069,37 +1087,53 @@ def media_cleanup_sync(mw, nid, endpoint):
     def sync(start, transfers=1):
         before = len(completions)
         start()
-        until(lambda: len(completions) >= before + transfers and not mw.media_syncer.is_syncing(),
+        until(lambda: errors or (len(completions) >= before + transfers and not mw.media_syncer.is_syncing()),
               "local sync and media transfers", seconds=30)
+        assert not errors, errors
 
     auth = mw.col.sync_login("cali-sync-test", "fixture-password", endpoint)
     mw.pm.set_custom_sync_url(endpoint)
     mw.pm.set_sync_key(auth.hkey)
     aqt.gui_hooks.media_sync_did_progress.append(media_progress)
     try:
-        with patch("aqt.sync.confirm_full_upload", full_upload):
-            sync(mw.onSync)
+        with patch("aqt.sync.handle_sync_error", record_sync_error):
+            initial_sync = mw.col.sync_collection(mw.pm.sync_auth(), sync_media=False)
+            sync(lambda: full_upload(mw, initial_sync.server_media_usn, lambda: None))
         col = mw.col
         folder = Path(col.media.dir())
         old = f'<svg xmlns="http://www.w3.org/2000/svg"><desc>{time.time_ns()}</desc></svg>'.encode()
         filename = col.media.write_data(media_name(old), old)
+        image = QImage(2, 2, QImage.Format.Format_ARGB32)
+        image.fill(0xff00ff00)
+        image_file = QBuffer()
+        image_file.open(QIODevice.OpenModeFlag.WriteOnly)
+        assert image.save(image_file, "PNG")
+        old_png = bytes(image_file.data())
+        png_name = col.media.write_data(media_name(old_png), old_png)
+        foreign = col.media.write_data(f"cali-draw-{time.time_ns()}.png", old_png)
         note = col.get_note(nid)
         back = note["Back"]
-        note["Back"] = back + f'<img src="{filename}">'
+        note["Back"] = back + f'<img src="{filename}"><img src="{png_name}">'
         col.update_note(note)
-        sync(mw.onSync)
+        with patch("aqt.sync.handle_sync_error", record_sync_error):
+            sync(mw.onSync)
         note["Back"] = back
         col.update_note(note)
-        queue_media_check(filename)
+        assert filename not in mw.pm.profile.get("caliPlusObsoleteDrawings", [])
+        assert png_name not in mw.pm.profile.get("caliPlusObsoleteDrawings", [])
         sync(mw.media_syncer.start)
         pause(950)
-        assert (folder / filename).exists() and col.undo_status().undo, "media-only sync broke Undo"
-        sync(mw.onSync, transfers=2)
-        assert not (folder / filename).exists(), "normal sync did not clean the old drawing"
+        assert col.undo_status().undo, "media-only sync did not retain collection undo history"
+        assert all((folder / name).exists() for name in (filename, png_name)), "media-only sync broke Undo"
+        with patch("aqt.sync.handle_sync_error", record_sync_error):
+            sync(mw.onSync, transfers=2)
+        assert all(not (folder / name).exists() for name in (filename, png_name)), "sync did not clean unqueued drawings"
+        assert (folder / foreign).exists()
         assert not col.media.check().missing
         col.media.restore_trash()
         assert (folder / filename).read_bytes() == old
-        print("Sync cleanup: media-only kept Undo, normal sync removed old SVG and sent deletion, trash restored original bytes")
+        assert (folder / png_name).read_bytes() == old_png
+        print("Sync cleanup: media-only kept Undo, normal sync sent PNG and SVG deletions, trash restored original bytes")
     finally:
         aqt.gui_hooks.media_sync_did_progress.remove(media_progress)
         mw.pm.clear_sync_auth()

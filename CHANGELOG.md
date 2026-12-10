@@ -1,5 +1,15 @@
 # 更新日志 · Changelog
 
+## v0.2.8
+
+### 简体中文
+
+- 自动清理覆盖所有已无引用的 Plus SVG 和 PNG，包括早期遗留、从字段中手动移除而未入队的绘图。文件移入 Anki 媒体回收站，保留仍有引用或可用于撤销、重做的文件。
+
+### English
+
+- Automatic cleanup now checks all unreferenced Plus SVG and PNG drawings, including older files and drawings removed directly from fields. Files go to Anki's media trash, with references, Undo and Redo protected.
+
 ## v0.2.7
 
 ### 简体中文

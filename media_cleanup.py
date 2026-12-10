@@ -1,4 +1,4 @@
-"""Collect obsolete Plus files through Anki's recoverable media trash."""
+"""Collect unreferenced Plus files through Anki's recoverable media trash."""
 from __future__ import annotations
 
 import json
@@ -18,6 +18,7 @@ from .i18n import tr
 _OBSOLETE = "caliPlusObsoleteDrawings"
 _log = logging.getLogger(__name__)
 _cleanup_ticket = None
+_cleanup_sync_col = None
 
 
 def queue_media_check(*filenames: str) -> None:
@@ -101,8 +102,15 @@ def cleanup_previous_session() -> None:
 
 
 def cleanup_after_media_sync(progress: str) -> None:
+    global _cleanup_sync_col
     # The start/stop hook also fires after a failed or cancelled sync.
-    if progress == anki_tr.sync_media_complete() and mw.pm.media_syncing_enabled():
+    complete = progress == anki_tr.sync_media_complete()
+    if complete or progress in (anki_tr.sync_media_failed(), anki_tr.sync_media_aborted()):
+        followup = _cleanup_sync_col is not None and _cleanup_sync_col is mw.col
+        _cleanup_sync_col = None
+        if followup:
+            return
+    if complete and mw.pm.media_syncing_enabled():
         auth = mw.pm.sync_auth()
         if auth:
             _schedule_cleanup(auth)
@@ -115,25 +123,28 @@ def _schedule_cleanup(auth=None) -> None:
         return
     profile = mw.pm.profile
     candidates = {name for name in profile.get(_OBSOLETE, []) if MEDIA_NAME.fullmatch(name)}
-    if not candidates:
-        return
     ticket = _cleanup_ticket = object()
 
     def clean(current):
         if current is not col:
             return None
-        if auth is not None:
-            # A normal collection sync can clear history. Media-only and no-op syncs may not.
-            undo = current.undo_status()
-            if undo.undo or undo.redo or current.sync_status(auth).required != SyncStatus.NO_CHANGES:
-                return None
-        return trash_unused(current, candidates)
+        # A normal collection sync can clear history. Media-only and no-op syncs may not.
+        undo = current.undo_status()
+        if undo.undo or undo.redo:
+            return None
+        if auth is not None and current.sync_status(auth).required != SyncStatus.NO_CHANGES:
+            return None
+        return trash_unused(current)
 
     def cleaned(count):
+        global _cleanup_sync_col
         if count is None or mw.col is not col:
             return
         profile[_OBSOLETE] = sorted(set(profile.get(_OBSOLETE, [])) - candidates)
+        if count:
+            tooltip(tr("Moved {count} unused Plus drawings to media trash.", count=count), parent=mw)
         if count and auth is not None and mw.pm.sync_auth() == auth and not mw.media_syncer.is_syncing():
+            _cleanup_sync_col = col
             mw.media_syncer.start()
 
     def run():

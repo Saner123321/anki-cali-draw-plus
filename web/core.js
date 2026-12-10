@@ -242,7 +242,7 @@ function engine(o){
   let owner=null, lastPen=-Infinity, seenPen=false, viewFrame=0, touchStarted=false;
   let accelerated=!docMode&&S.hardwareAcceleration!==false, rasterView=null, sharpenTimer=0;
   let gpu=null,gpuTried=false,rasterExact=true,rasterDirty=false,liveInk=null,inkFrame=0;
-  let viewDetailPending=false;
+  let viewDetailPending=false,lastViewZoom=1,quickRaster=false,refining=null;
   let rasterOutput=base;
   let cpu=!docMode&&window.CaliPlusGpuTiles
     ?CaliPlusGpuTiles.create(base,drawEl,intersectsRaster,()=>{dropCpu();redraw()},false):null;
@@ -268,17 +268,22 @@ function engine(o){
     const point=points[index],next=points[index+1];
     return index===0||!next?point:[(point[0]+next[0])/2,(point[1]+next[1])/2];
   }
-  function drawPressure(ctx,e,from,to){
+  function drawPressure(ctx,e,from,to,clip){
     const points=e.p,ps=e.ps===undefined?.6:e.ps;
-    let prev=pressureEnd(points,from-1);
+    let [prevX,prevY]=pressureEnd(points,from-1);
     for(let i=from;i<=to;i++){
-      const point=points[i],end=pressureEnd(points,i);
-      ctx.beginPath();ctx.moveTo(prev[0],prev[1]);ctx.quadraticCurveTo(point[0],point[1],end[0],end[1]);
-      const pressure=point[2]===undefined?.5:point[2];
-      ctx.lineWidth=Math.max(.15*e.w,e.w*(1+ps*1.6*(pressure-.5)));ctx.stroke();prev=end;
+      const point=points[i],next=points[i+1],x=point[0],y=point[1];
+      const endX=next?(x+next[0])/2:x,endY=next?(y+next[1])/2:y;
+      if(!clip||!(Math.max(prevX,x,endX)+e.w<clip[0]||Math.min(prevX,x,endX)-e.w>clip[2]||
+                    Math.max(prevY,y,endY)+e.w<clip[1]||Math.min(prevY,y,endY)-e.w>clip[3])){
+        ctx.beginPath();ctx.moveTo(prevX,prevY);ctx.quadraticCurveTo(x,y,endX,endY);
+        const pressure=point[2]===undefined?.5:point[2];
+        ctx.lineWidth=Math.max(.15*e.w,e.w*(1+ps*1.6*(pressure-.5)));ctx.stroke();
+      }
+      prevX=endX;prevY=endY;
     }
   }
-  function drawEl(ctx,e,dark){
+  function drawEl(ctx,e,dark,quick=false,clip){
     if(e.t==="text"){
       const color=e.c==="auto"?inkOf(dark):e.c;
       if(ctx.drawText){ctx.drawText(e,color);return}
@@ -292,7 +297,7 @@ function engine(o){
     if(e.t==="pen"){
       if(p.length===1){ctx.arc(p[0][0],p[0][1],e.w/2,0,7);ctx.fill();ctx.globalAlpha=1;return}
       const ps=e.ps===undefined?.6:e.ps;
-      if(e.pen&&ps>0){drawPressure(ctx,e,1,p.length-1);return}
+      if(e.pen&&ps>0&&!quick){drawPressure(ctx,e,1,p.length-1,clip);return}
       ctx.moveTo(p[0][0],p[0][1]);
       for(let i=1;i<p.length-1;i++)ctx.quadraticCurveTo(p[i][0],p[i][1],(p[i][0]+p[i+1][0])/2,(p[i][1]+p[i+1][1])/2);
       ctx.lineTo(p[p.length-1][0],p[p.length-1][1]);
@@ -356,11 +361,11 @@ function engine(o){
     } catch(_){gpu=null}
   }
   function tileRenderer(){return accelerated&&gpu?gpu:cpu}
-  function renderTiles(skip,exact){
+  function renderTiles(skip,exact,target=rasterView,fast=quickRaster,present){
     const renderer=tileRenderer();
     if(!renderer)return false;
     try {
-      rasterExact=renderer.render(els,isDark(),skip||null,rasterView,dpr,exact);
+      rasterExact=renderer.render(els,isDark(),skip||null,target,dpr,{exact,fast,present});
       rasterDirty=false;
       return true;
     } catch(_){
@@ -372,6 +377,15 @@ function engine(o){
   function placeBase(x,y,scale){
     const transform=`translate3d(${x}px,${y}px,0) scale(${scale})`;
     if(rasterOutput.style.transform!==transform)rasterOutput.style.transform=transform;
+  }
+  function backingView(factor){
+    const w=innerWidth/2,h=innerHeight/2;
+    return {x:rasterOutput.width/dpr/2+(view.x-w)*factor,
+            y:rasterOutput.height/dpr/2+(view.y-h)*factor,z:view.z*factor};
+  }
+  function positionBacking(){
+    const scale=view.z/rasterView.z;
+    placeBase(view.x-rasterView.x*scale,view.y-rasterView.y*scale,scale);
   }
   function rasterBounds(stroke){
     let box=strokeBounds.get(stroke);
@@ -385,18 +399,18 @@ function engine(o){
     const box=rasterBounds(stroke);
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
   }
-  function paintBase(skip,exact=true){
+  function paintBase(skip,exact=true,factor=1){
     const diagnostic=performanceProbe?.active;
     const started=diagnostic?.mark();
-    paintBacking(skip,exact);
+    paintBacking(skip,exact,factor);
     diagnostic?.measure("backing",started);
   }
-  function paintBacking(skip,exact){
+  function paintBacking(skip,exact,factor){
     if(tileRenderer()){
-      const padX=(rasterOutput.width/dpr-innerWidth)/2,padY=(rasterOutput.height/dpr-innerHeight)/2;
-      rasterView={x:view.x+padX,y:view.y+padY,z:view.z};
-      if(renderTiles(skip,exact)){placeBase(-padX,-padY,1);return}
-      if(tileRenderer()){paintBacking(skip,exact);return}
+      rasterView=backingView(factor);
+      quickRaster=!exact&&(quickRaster||factor<1);
+      if(renderTiles(skip,exact)){positionBacking();return}
+      if(tileRenderer()){paintBacking(skip,exact,factor);return}
     }
     rasterView={...view};
     bctx.setTransform(1,0,0,1,0,0);bctx.clearRect(0,0,base.width,base.height);
@@ -408,9 +422,11 @@ function engine(o){
     }
   }
   function redraw(skip=edit&&edit.skip){
+    cancelRefinement();
     if(viewFrame){cancelAnimationFrame(viewFrame);viewFrame=0}
     clearTimeout(sharpenTimer);
     sync();paintBase(skip);
+    lastViewZoom=view.z;
     viewDetailPending=false;
     hooks.zoom?.(view.z,true);
     renderTop();
@@ -422,12 +438,27 @@ function engine(o){
     if(!inkNeedsDetail&&!viewDetailPending)return;
     sharpenTimer=setTimeout(()=>{
       if(drag||touches.size)return;
-      if(inkNeedsDetail)redraw();
-      else{
-        hooks.zoom?.(view.z,true);
-        viewDetailPending=false;
-      }
+      if(inkNeedsDetail)refineZoom();
+      hooks.zoom?.(view.z,true);
+      viewDetailPending=false;
     },160);
+  }
+  function cancelRefinement(){
+    if(refining){refining.cancel();refining=null}
+  }
+  function refineZoom(){
+    cancelRefinement();
+    const target=backingView(1);
+    const previousExact=rasterExact;
+    refining=tileRenderer();
+    if(!renderTiles(edit&&edit.skip,true,target,false,()=>{
+      refining=null;
+      quickRaster=false;
+      rasterExact=true;
+      rasterView=target;
+      positionBacking();
+    })){redraw();return}
+    if(refining)rasterExact=previousExact;
   }
   function renderView(){
     const diagnostic=performanceProbe?.active;
@@ -436,15 +467,20 @@ function engine(o){
     diagnostic?.measure("view",started);
   }
   function renderNavigation(){
+    cancelRefinement();
     const kind=drag&&drag.k;
     const skip=(kind==="move"||kind==="xform")?sel:edit&&edit.skip;
     if(!tileRenderer()||!rasterView){redraw(skip);return}
+    const shrinking=view.z<lastViewZoom;
+    lastViewZoom=view.z;
     const scale=view.z/rasterView.z;
     const x=view.x-rasterView.x*scale,y=view.y-rasterView.y*scale;
     const right=x+rasterOutput.width/dpr*scale,bottom=y+rasterOutput.height/dpr*scale;
     const coversViewport=x<=0&&y<=0&&right>=innerWidth&&bottom>=innerHeight;
     if(!coversViewport&&(scale===1||!coversVisibleInk(x,y,right,bottom))){
-      paintBase(skip,false);
+      // Recenter the zoom-out preview at a wider scale so successive
+      // samples don't keep exposing the edges of the same small surface.
+      paintBase(skip,false,shrinking?.7:1);
     }else{
       if(rasterDirty&&!renderTiles(skip,false)){redraw(skip);return}
       placeBase(x,y,scale);
@@ -571,6 +607,7 @@ function engine(o){
       return false;
     });
     if(!erased.length)return;
+    cancelRefinement();
     els=remaining;
     const renderer=tileRenderer();
     if(renderer&&renderer.remove(els,erased)){rasterDirty=true;queueView();return}
@@ -880,6 +917,7 @@ function engine(o){
     else if(d.k==="draw"){
       const el=d.el;
       if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){
+        cancelRefinement();
         commit(els.concat([el]));
         const renderer=tileRenderer();
         if(renderer){

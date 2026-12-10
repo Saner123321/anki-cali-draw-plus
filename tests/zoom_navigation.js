@@ -84,7 +84,10 @@
       await settled();
       wheel(Math.log(2)/.0025);
       await frame();
-      check(matrix(output()).a === 1, "zooming out left newly visible ink outside the cached surface");
+      check(matrix(output()).a > 1.3, "zooming out did not cover newly visible ink with a wider preview");
+      await delay(250);
+      await settled();
+      check(matrix(output()).a === 1, "the wider preview did not sharpen when zoom stopped");
       tested.push(base.dataset.renderer);
     }
     window.zoomNavigationCheck = {tested};

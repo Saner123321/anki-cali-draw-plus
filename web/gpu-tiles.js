@@ -119,14 +119,16 @@ window.CaliPlusGpuTiles = (function () {
     if (!backend) return null;
     const tiles = new Map();
     let scene = null, dark = false, skipped = null, rasterScale = 0, pendingFrame = 0;
+    let quick = false, composite = null;
 
     function cancelRasterFrame() {
       if (pendingFrame) cancelAnimationFrame(pendingFrame);
       pendingFrame = 0;
+      delete canvas.dataset.rasterPending;
     }
     function clear() {
       cancelRasterFrame();
-      delete canvas.dataset.rasterPending;
+      composite = null;
       for (const tile of tiles.values()) {
         if (tile.image) backend.release(tile.image);
       }
@@ -139,19 +141,21 @@ window.CaliPlusGpuTiles = (function () {
         tile.ctx = surface.getContext("2d");
         tile.ctx.setTransform(rasterScale, 0, 0, rasterScale, GUTTER - tile.x, GUTTER - tile.y);
       }
-      drawStroke(tile.ctx, stroke, dark);
+      drawStroke(tile.ctx, stroke, dark, quick, tile.clip);
       tile.dirty = true;
     }
     function touches(tile, stroke) {
-      return intersects(stroke, (tile.x - GUTTER) / rasterScale, (tile.y - GUTTER) / rasterScale,
-        (tile.x + TILE + GUTTER) / rasterScale, (tile.y + TILE + GUTTER) / rasterScale);
+      return intersects(stroke, ...tile.clip);
     }
     function lookup(column, row) {
       const key = column + "," + row;
       let tile = tiles.get(key);
       if (tile) tiles.delete(key);
       else {
-        tile = {x: column * TILE, y: row * TILE, ctx: null, image: null, dirty: false, next: 0};
+        const x = column * TILE, y = row * TILE;
+        const clip = [(x - GUTTER) / rasterScale, (y - GUTTER) / rasterScale,
+          (x + TILE + GUTTER) / rasterScale, (y + TILE + GUTTER) / rasterScale];
+        tile = {x, y, clip, ctx: null, image: null, dirty: false, next: 0};
       }
       tiles.set(key, tile);
       return tile;
@@ -183,7 +187,7 @@ window.CaliPlusGpuTiles = (function () {
       scene = strokes;
       return true;
     }
-    function render(strokes, nextDark, skip, view, dpr, exact) {
+    function render(strokes, nextDark, skip, view, dpr, {exact=false, fast=false, present} = {}) {
       const diagnostic = performanceProbe?.active;
       const started = diagnostic?.mark();
       let painted = 0, uploads = 0;
@@ -192,19 +196,22 @@ window.CaliPlusGpuTiles = (function () {
       // Reuse tiles as long as the preview scale won't make the viewport span
       // too many source tiles. Paint at the exact scale when zooming stops.
       const replaceScale = !rasterScale || (exact && rasterScale !== scale) || ratio < .6 || ratio > 2.5;
-      if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale) clear();
+      if (scene !== strokes || dark !== nextDark || skipped !== skip || replaceScale || quick !== fast) clear();
       cancelRasterFrame();
       if (replaceScale) rasterScale = scale;
       scene = strokes;
       dark = nextDark;
       skipped = skip;
+      quick = fast;
       const factor = scale / rasterScale;
       const step = TILE * factor;
       const x = view.x * dpr, y = view.y * dpr;
       const w = canvas.width, h = canvas.height;
       const left = Math.floor(-x / step), right = Math.ceil((w - x) / step);
       const top = Math.floor(-y / step), bottom = Math.ceil((h - y) / step);
-      backend.begin(w, h);
+      const position = [x, y, w, h, step].join(",");
+      const visible = [];
+      let changed = (exact && !present) || composite !== position;
       const deadline = performance.now() + RASTER_BUDGET_MS;
       let pending = false;
       for (let row = top; row < bottom; row++) {
@@ -222,15 +229,24 @@ window.CaliPlusGpuTiles = (function () {
           } else if (tile.dirty) {
             backend.upload(tile);
             tile.dirty = false;
+            changed = true;
             if (diagnostic) uploads++;
           } else if (!tile.ctx && tile.image) {
             backend.release(tile.image);
             tile.image = null;
+            changed = true;
           }
-          if (tile.image) {
-            backend.draw(tile.image, x + tile.x * factor, y + tile.y * factor, step, w, h);
-          }
+          if (tile.image) visible.push(tile);
         }
+      }
+      if (changed && (!present || !pending)) {
+        backend.begin(w, h);
+        for (const tile of visible) backend.draw(tile.image, x + tile.x * factor, y + tile.y * factor, step, w, h);
+        composite = position;
+      } else if (changed) {
+        // Deferred sharpening may upload tiles over several passes. Keep the
+        // old viewport presented until the replacement is complete.
+        composite = null;
       }
       const limit = Math.max(CACHE_TILES, (right - left) * (bottom - top));
       for (const [key, tile] of tiles) {
@@ -242,16 +258,16 @@ window.CaliPlusGpuTiles = (function () {
         canvas.dataset.rasterPending = "true";
         pendingFrame = requestAnimationFrame(() => {
           pendingFrame = 0;
-          try { render(strokes, nextDark, skip, view, dpr, false); }
+          try { render(strokes, nextDark, skip, view, dpr, {fast, present}); }
           catch (_) { onLost(); }
         });
       } else {
-        delete canvas.dataset.rasterPending;
+        present?.();
       }
       diagnostic?.tilePass(started, painted, uploads, pending);
-      return scale === rasterScale;
+      return !quick && scale === rasterScale;
     }
-    return {render, append, remove, clear};
+    return {render, append, remove, clear, cancel: cancelRasterFrame};
   }
   return {create};
 })();

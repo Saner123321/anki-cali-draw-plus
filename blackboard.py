@@ -1022,28 +1022,29 @@ class BlackboardWindow(QWidget):
             if message:
                 tooltip(tr(message), parent=self)
 
-        try:
-            if len(payload) > MAX_PNG_BYTES * 4 // 3 + MAX_SVG_BYTES + 4096:
-                raise ValueError("The drawing exceeds the maximum media size.")
-            request = json.loads(payload)
-            if request["session"] != session or self._switching or col is None:
-                raise ValueError("The drawing target changed. Open the note again before saving.")
-            width, whole = request["width"], request["whole"]
-            if type(width) is not int or not 1 <= width <= 16384 or type(whole) is not bool:
-                raise ValueError("Invalid drawing size.")
-            strokes = None
-            if "png" in request:
-                data = base64.b64decode(request["png"], validate=True)
-                strokes = request["strokes"]
-                if not isinstance(strokes, list):
-                    raise ValueError("Invalid drawing stroke list.")
-            else:
-                data = request["svg"].encode("utf-8")
-            cfg = save_config()
-        except (ValueError, KeyError, AttributeError, TypeError, RecursionError) as exc:
-            done(str(exc))
+        if self._switching or col is None:
+            done("The drawing target changed. Open the note again before saving.")
             return
+        cfg = save_config()
+        card = mw.reviewer.card if target is None and mw.state == "review" else None
 
+        def prepared(future):
+            if self._saving is not token or self._destroying:
+                return
+            try:
+                data, width, whole = future.result()
+                if mw.col is not col or self._session != session or self._target is not target:
+                    done("The drawing target changed. Open the note again before saving.")
+                    return
+                self._insert_prepared(target, card, col, token, data, width, whole, cfg, done)
+            except Exception as exc:
+                done(tr("Could not save the drawing: {error}", error=tr(str(exc))))
+
+        # Add mode owns an unsaved note on the GUI thread. Finish expensive
+        # validation and compression first, then flush the latest field contents.
+        mw.taskman.run_in_background(lambda: prepare_drawing(payload, session), prepared, uses_collection=False)
+
+    def _insert_prepared(self, target, card, col, token, data, width, whole, cfg, done) -> None:
         def persist(note, field, old_html=None) -> None:
             ref = target.drawing if target else None
             nid = note.id
@@ -1056,7 +1057,7 @@ class BlackboardWindow(QWidget):
                 current = current_col.get_note(nid)
                 if field not in current or (old_html is not None and current[field] != old_html):
                     raise ValueError("The note field changed while saving. Reopen the drawing and try again.")
-                result = write_drawing(current_col, current, field, data, width, cfg, ref, strokes)
+                result = write_drawing(current_col, current, field, data, width, cfg, ref)
                 return current_col.update_note(current)
 
             def saved(_changes=None) -> None:
@@ -1080,7 +1081,7 @@ class BlackboardWindow(QWidget):
                     lambda exc: done(tr("Could not save the drawing: {error}", error=tr(str(exc))))
                 ).run_in_background(initiator=target.editor if target else None)
             else:
-                result = write_drawing(col, note, field, data, width, cfg, ref, strokes)
+                result = write_drawing(col, note, field, data, width, cfg, ref)
                 # Add mode owns the unsaved note and persists it when Add is pressed.
                 queue_media_check(result[1].filename, ref.filename if ref else "")
                 if target:
@@ -1088,9 +1089,11 @@ class BlackboardWindow(QWidget):
                 done(tr('Drawing inserted into "{field}".', field=field), result[1] if whole or ref else None)
 
         if target is None:
-            card = mw.reviewer.card if mw.state == "review" else None
             if card is None:
                 done("No card is being reviewed.")
+                return
+            if mw.state != "review" or mw.reviewer.card is not card:
+                done("The review card changed.")
                 return
             note = card.note()
             field = choose_field(note, self)
@@ -1168,8 +1171,24 @@ def _merge(old: str, html: str, position: str) -> str:
     return f"{html}<br>{old}" if position == "start" else f"{old}<br>{html}"
 
 
-def write_drawing(col, note, field, data, width, cfg, ref=None, strokes=None) -> tuple[str, DrawingRef]:
-    data = compact_svg(data) if strokes is None else embed_png_scene(data, strokes, width)
+def prepare_drawing(payload: str, session: int) -> tuple[bytes, int, bool]:
+    if len(payload) > MAX_PNG_BYTES * 4 // 3 + MAX_SVG_BYTES + 4096:
+        raise ValueError("The drawing exceeds the maximum media size.")
+    request = json.loads(payload)
+    if request["session"] != session:
+        raise ValueError("The drawing target changed. Open the note again before saving.")
+    width, whole = request["width"], request["whole"]
+    if type(width) is not int or not 1 <= width <= 16384 or type(whole) is not bool:
+        raise ValueError("Invalid drawing size.")
+    if "png" in request:
+        png = base64.b64decode(request["png"], validate=True)
+        data = embed_png_scene(png, request["strokes"], width)
+    else:
+        data = compact_svg(request["svg"].encode("utf-8"))
+    return data, width, whole
+
+
+def write_drawing(col, note, field, data, width, cfg, ref=None) -> tuple[str, DrawingRef]:
     filename = media_name(data)
     old = note[field]
     if ref:

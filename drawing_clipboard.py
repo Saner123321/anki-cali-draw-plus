@@ -9,7 +9,7 @@ from aqt import mw
 from aqt.qt import QApplication, QBuffer, QByteArray, QImage, QImageReader, QIODevice, QMimeData, QSize, Qt
 from aqt.utils import tooltip
 
-from .drawing_media import (DRAWING_NAME, MAX_PNG_BYTES, MAX_SVG_BYTES, clipboard_media_names, compact_svg,
+from .drawing_media import (DRAWING_NAME, MAX_PNG_BYTES, MAX_SVG_BYTES, clipboard_media_names, compact_clipboard_svg,
                             load_clipboard_svg, load_png_scene, media_name, read_png, read_scene, read_svg)
 from .editor_preview import original_svg_url
 from .i18n import tr
@@ -143,9 +143,10 @@ def editor_paste_mime(mime: QMimeData, web, _internal: bool, _extended: bool, dr
     result = QMimeData()
     try:
         data = _drawing_bytes(mime, png)
-        width, _scene = (load_png_scene if png else load_clipboard_svg)(data)
-        if not png:
-            data = compact_svg(data)
+        if png:
+            width, _scene = load_png_scene(data)
+        else:
+            width, data = compact_clipboard_svg(data)
         expected = media_name(data)
         filename = mw.col.media.write_data(expected, data)
         if filename != expected:

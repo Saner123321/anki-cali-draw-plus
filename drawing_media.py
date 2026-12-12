@@ -4,7 +4,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import math
 import re
 import struct
 import zlib
@@ -12,6 +11,7 @@ from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 MEDIA_NAME = re.compile(r"cali-plus-[a-f0-9]{32}\.(?:svg|png)")
 DRAWING_NAME = re.compile(r"(?:cali-plus-[a-f0-9]{32}\.(?:svg|png)|cali-draw-[0-9]+(?:-[a-f0-9]+)*\.png)")
@@ -30,7 +30,11 @@ _XML_UNSAFE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]
 
 
 def _number(value, limit: float) -> bool:
-    return type(value) in (int, float) and -limit <= value <= limit and math.isfinite(value)
+    return type(value) in (int, float) and -limit <= value <= limit
+
+
+def _pressure(value) -> bool:
+    return type(value) in (int, float) and 0 <= value <= 1
 
 
 def _decompress(data: bytes) -> bytes:
@@ -41,25 +45,64 @@ def _decompress(data: bytes) -> bytes:
     return result
 
 
-def _svg_root(svg: bytes) -> ElementTree.Element:
+def _check_svg_size(svg: bytes) -> None:
     if len(svg) > MAX_SVG_BYTES or b"<!" in svg:
         raise ValueError("Drawing file is too large or invalid.")
+
+
+def _svg_root(svg: bytes) -> ElementTree.Element:
+    _check_svg_size(svg)
     try:
         return ElementTree.fromstring(svg.decode("utf-8"))
     except (ElementTree.ParseError, UnicodeError) as exc:
         raise ValueError("Could not read the embedded drawing data.") from exc
 
 
-def load_scene(svg: bytes) -> str:
-    """Read just the versioned stroke model. The editor never injects the SVG DOM."""
-    return _load_scene(_svg_root(svg))
+def _embedded_metadata(svg: bytes) -> ElementTree.Element:
+    """Validate the entire XML stream without allocating a DOM for thousands of paths."""
+    _check_svg_size(svg)
+    parser = expat.ParserCreate(namespace_separator="}")
+    depth = 0
+    metadata = None
+    text = []
 
-
-def _load_scene(root: ElementTree.Element) -> str:
-    try:
-        metadata = root.find(f"{SVG_NS}metadata[@id='cali-draw-plus']")
-        if root.tag != SVG_NS + "svg" or metadata is None:
+    def start(tag, attrs):
+        nonlocal depth, metadata
+        depth += 1
+        if depth == 1 and tag != SVG_NS[1:] + "svg":
             raise ValueError("Missing drawing data.")
+        if depth == 2 and tag == SVG_NS[1:] + "metadata" and attrs.get("id") == "cali-draw-plus":
+            metadata = ElementTree.Element(SVG_NS + "metadata", attrs)
+            parser.CharacterDataHandler = text.append
+        elif metadata is not None:
+            raise ValueError("Invalid drawing metadata.")
+
+    def end(_tag):
+        nonlocal depth
+        if metadata is not None and depth == 2:
+            metadata.text = "".join(text)
+            # Expat still checks the rest of the document for well-formedness.
+            parser.CharacterDataHandler = parser.StartElementHandler = parser.EndElementHandler = None
+        depth -= 1
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    try:
+        parser.Parse(svg.decode("utf-8"), True)
+    except (expat.ExpatError, UnicodeError) as exc:
+        raise ValueError("Could not read the embedded drawing data.") from exc
+    if metadata is None:
+        raise ValueError("Missing drawing data.")
+    return metadata
+
+
+def load_scene(svg: bytes) -> str:
+    """The editor receives only validated stroke data, never the SVG DOM."""
+    return _serialize(_scene_model(_embedded_metadata(svg)))
+
+
+def _scene_model(metadata: ElementTree.Element) -> list[dict]:
+    try:
         payload = metadata.text or ""
         encoding = metadata.get("data-encoding")
         if encoding is not None:
@@ -74,7 +117,11 @@ def _load_scene(root: ElementTree.Element) -> str:
     return _stroke_model(document.get("strokes"))
 
 
-def _stroke_model(strokes) -> str:
+def _serialize(strokes: list[dict]) -> str:
+    return json.dumps(strokes, separators=(",", ":"))
+
+
+def _stroke_model(strokes) -> list[dict]:
     if not isinstance(strokes, list):
         raise ValueError("Invalid drawing stroke list.")
     for stroke in strokes:
@@ -98,14 +145,16 @@ def _stroke_model(strokes) -> str:
         if (not isinstance(points, list) or not points or
                 (kind not in ("pen", "poly") and len(points) != (1 if kind == "text" else 2))):
             raise ValueError("Invalid stroke point count.")
+        max_components = 4 if kind == "pen" else 2
         for point in points:
-            if (not isinstance(point, list) or not 2 <= len(point) <= (4 if kind == "pen" else 2)
-                    or not all(_number(v, 1e9) for v in point[:2])
-                    or not all(_number(v, 1) and v >= 0 for v in point[2:])):
+            if (not isinstance(point, list) or not 2 <= len(point) <= max_components
+                    or not _number(point[0], 1e9) or not _number(point[1], 1e9)
+                    or (len(point) >= 3 and not _pressure(point[2]))
+                    or (len(point) == 4 and not _pressure(point[3]))):
                 raise ValueError("Invalid stroke coordinates or pressure.")
     # Keep the drawing model independent of any SVG or unknown JSON properties.
     keys = ("t", "c", "w", "p", "pen", "hl", "closed", "f", "ps", "s", "fs", "a")
-    return json.dumps([{key: s[key] for key in keys if key in s} for s in strokes], separators=(",", ":"))
+    return [{key: s[key] for key in keys if key in s} for s in strokes]
 
 
 def _png_chunks(png: bytes):
@@ -159,20 +208,21 @@ def load_png_scene(png: bytes) -> tuple[int, str]:
     strokes = found.get("els")
     if isinstance(strokes, list) and any(isinstance(stroke, dict) and stroke.get("t") == "img" for stroke in strokes):
         raise ValueError("This drawing contains picture layers. Open it in the original Anki-Cali Draw Grimoire.")
-    return width, _stroke_model(strokes)
+    return width, _serialize(_stroke_model(strokes))
 
 
 def embed_png_scene(png: bytes, model: list, width: int) -> bytes:
-    chunks = list(_png_chunks(png))
-    if any(kind == b"iTXt" and png.startswith(_PNG_SCENE, start + 8, end - 4) for kind, start, end in chunks):
-        raise ValueError("Invalid drawing PNG.")
+    for kind, start, end in _png_chunks(png):
+        if kind == b"iTXt" and png.startswith(_PNG_SCENE, start + 8, end - 4):
+            raise ValueError("Invalid drawing PNG.")
+        if kind == b"IEND":
+            pos = start
     scene = json.dumps({"app": "anki-cali-draw", "v": 1, "width": width,
-                        "els": json.loads(_stroke_model(model))}, separators=(",", ":")).encode()
+                        "els": _stroke_model(model)}, separators=(",", ":")).encode()
     if len(scene) > MAX_SVG_BYTES:
         raise ValueError("The drawing exceeds the maximum media size.")
     body = _PNG_SCENE + b"\x01\0\0\0" + zlib.compress(scene)
     chunk = b"iTXt" + body
-    pos = chunks[-1][1]
     output = png[:pos] + struct.pack(">I", len(body)) + chunk + struct.pack(">I", zlib.crc32(chunk)) + png[pos:]
     if len(output) > MAX_PNG_BYTES:
         raise ValueError("The drawing exceeds the maximum media size.")
@@ -181,12 +231,14 @@ def embed_png_scene(png: bytes, model: list, width: int) -> bytes:
 
 def compact_svg(svg: bytes) -> bytes:
     """Compress the editable scene and preserve the visible SVG bytes exactly."""
-    root = _svg_root(svg)
-    _load_scene(root)
+    return _compact_metadata(svg, _embedded_metadata(svg))
+
+
+def _compact_metadata(svg: bytes, metadata: ElementTree.Element) -> bytes:
+    _scene_model(metadata)
     plain = _PLAIN_METADATA.search(svg)
     if plain is None:
         return svg
-    metadata = root.find(f"{SVG_NS}metadata[@id='cali-draw-plus']")
     if not metadata.text:
         return svg
     compressed = base64.b64encode(zlib.compress(metadata.text.encode("utf-8")))
@@ -206,7 +258,13 @@ _SVG_COLOR = re.compile(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})")
 def load_clipboard_svg(svg: bytes) -> tuple[int, str]:
     """Validate the restricted SVG written by scene.js before importing clipboard bytes."""
     root = standalone_svg(svg)
-    return int(root.get("width")), _load_scene(root)
+    return int(root.get("width")), _serialize(_scene_model(root[0]))
+
+
+def compact_clipboard_svg(svg: bytes) -> tuple[int, bytes]:
+    """Share the restricted DOM validation between import and compression."""
+    root = standalone_svg(svg)
+    return int(root.get("width")), _compact_metadata(svg, root[0])
 
 
 def standalone_svg(svg: bytes) -> ElementTree.Element:
@@ -223,6 +281,8 @@ def standalone_svg(svg: bytes) -> ElementTree.Element:
     def path(node):
         return node.tag == SVG_NS + "path" and len(node) == 0
 
+    if root[0].get("id") != "cali-draw-plus":
+        raise ValueError("Missing drawing data.")
     if any(len(node) for node in root[:-1]) or any(
         not path(node) and not (node.tag == SVG_NS + "text" and len(node) == 0)
         and not (node.tag == SVG_NS + "g" and len(node) and "stroke" in node.attrib and all(map(path, node)))

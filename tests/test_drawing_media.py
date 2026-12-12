@@ -3,7 +3,7 @@ import struct
 import unittest
 import zlib
 
-from drawing_media import compact_svg, drawing_refs, embed_png_scene, load_clipboard_svg, load_png_scene, load_scene, media_name
+from drawing_media import compact_clipboard_svg, compact_svg, drawing_refs, embed_png_scene, load_clipboard_svg, load_png_scene, load_scene, media_name
 
 
 def svg(model):
@@ -54,6 +54,11 @@ class DrawingMediaTest(unittest.TestCase):
         self.assertTrue(compact.endswith(visual))
         self.assertEqual(json.loads(load_clipboard_svg(compact)[1]), [stroke])
         self.assertEqual(compact_svg(compact), compact)
+        self.assertEqual(compact_clipboard_svg(markup), (80, compact))
+        with self.assertRaises(ValueError):
+            load_scene(compact[:-5])
+        with self.assertRaises(ValueError):
+            load_scene(markup.replace(b"<metadata", b"<g><metadata").replace(b"</metadata>", b"</metadata></g>"))
         with self.assertRaises(ValueError):
             load_scene(compact.replace(b'zlib-base64">', b'zlib-base64">#', 1))
 

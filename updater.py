@@ -5,8 +5,10 @@ import hashlib
 import json
 import logging
 import re
+from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from zipfile import ZipFile
@@ -36,11 +38,23 @@ def _version(text):
 
 def _download(url, limit, allowed_hosts, accept):
     request = Request(url, headers={"User-Agent": "Anki-Cali-Draw-Plus", "Accept": accept})
-    with urlopen(request, timeout=12) as response:
-        destination = urlsplit(response.geturl())
-        if destination.scheme != "https" or destination.hostname not in allowed_hosts:
-            raise ValueError("Unexpected GitHub download redirect")
-        data = response.read(limit + 1)
+    for attempt in range(2):
+        try:
+            with urlopen(request, timeout=12) as response:
+                destination = urlsplit(response.geturl())
+                if destination.scheme != "https" or destination.hostname not in allowed_hosts:
+                    raise ValueError("Unexpected GitHub download redirect")
+                data = response.read(limit + 1)
+                expected = response.headers.get("Content-Length")
+                if expected and len(data) < min(int(expected), limit + 1):
+                    raise OSError("Incomplete GitHub download")
+            break
+        except HTTPError as exc:
+            if attempt or exc.code not in (502, 503, 504):
+                raise
+        except (OSError, IncompleteRead):
+            if attempt:
+                raise
     if len(data) > limit:
         raise ValueError("GitHub download exceeds the size limit")
     return data
@@ -68,7 +82,7 @@ def _release_descriptor():
     # The release asset stays available when GitHub's unauthenticated REST API hits its rate limit.
     try:
         raw = _download(f"{RELEASES}/latest/download/update.json", 4096, _ASSET_HOSTS, "application/octet-stream")
-    except OSError:
+    except (OSError, IncompleteRead):
         return _api_release_descriptor()
     descriptor = json.loads(raw)
     return descriptor["version"], descriptor["sha256"]

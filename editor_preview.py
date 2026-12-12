@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import time
 from functools import cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -79,6 +80,7 @@ def _trim(directory: Path) -> None:
 
 def _previews(media: Path, directory: Path, names: list[str]) -> list[str]:
     available = []
+    added = False
     with _cache_lock:
         for name in names:
             source = media / name
@@ -86,19 +88,26 @@ def _previews(media: Path, directory: Path, names: list[str]) -> list[str]:
             try:
                 if source.stat().st_size < _MIN_BYTES:
                     continue
-                if not destination.is_file():
+                try:
+                    cached = destination.stat()
+                except FileNotFoundError:
                     directory.mkdir(parents=True, exist_ok=True)
                     _render_svg(source, destination)
-                if destination.is_file():
-                    os.utime(destination)
-                    available.append(name)
+                    if not destination.is_file():
+                        continue
+                    added = True
+                else:
+                    if time.time() - cached.st_mtime > 3600:
+                        os.utime(destination)
+                available.append(name)
             except (OSError, ValueError):
                 continue
-        if available:
-            try:
-                _trim(directory)
-            except OSError:
-                pass
+        if not added:
+            return available
+        try:
+            _trim(directory)
+        except OSError:
+            pass
     return [name for name in available if (directory / f"{name}.png").is_file()]
 
 
@@ -132,7 +141,7 @@ def on_editor_preview(handled, message, context):
     def finished(future):
         if mw.col is col and context.web is web:
             urls = {name: f"{prefix}{name}.png" for name in future.result()}
-            web.eval(f"window.caliPlusEditorPreviews?.show({json.dumps(urls)})")
+            web.eval(f"window.caliPlusEditorPreviews?.show({json.dumps(urls)}, {json.dumps(names)})")
 
     mw.taskman.run_in_background(lambda: _previews(media, directory, names), finished, uses_collection=False)
     return (True, None)

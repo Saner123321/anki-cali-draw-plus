@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -28,19 +29,27 @@ def queue_media_check(*filenames: str) -> None:
 
 
 def find_unused(col, candidates: set[str] | None = None) -> set[str]:
-    if candidates is not None and not candidates:
-        return set()
-    unused = {name for name in col.media.check().unused if MEDIA_NAME.fullmatch(name)}
-    if candidates is not None:
-        unused.intersection_update(candidates)
+    # Most syncs leave no orphans. Exclude references before asking Anki
+    # for a full media check, which also scans every unrelated media file.
+    if candidates is None:
+        with os.scandir(col.media.dir()) as entries:
+            unused = {entry.name for entry in entries
+                      if MEDIA_NAME.fullmatch(entry.name) and entry.is_file(follow_symlinks=False)}
+    else:
+        unused = {name for name in candidates if MEDIA_NAME.fullmatch(name)}
     if not unused:
-        return unused
-    # Protect filenames in links, templates and deck descriptions too.
-    note_fields = col.db.list("select flds from notes where flds like '%cali-plus-%'")
-    sources = (*note_fields, json.dumps(col.models.all()), json.dumps(col.decks.all()))
-    for source in sources:
+        return set()
+    fields = col.db.list("select flds from notes where instr(flds, 'cali-plus-') > 0")
+    for source in fields:
         unused.difference_update(MEDIA_NAME.findall(unquote(source)))
-    return unused
+        if not unused:
+            return set()
+    for records in (col.models.all, col.decks.all):
+        unused.difference_update(MEDIA_NAME.findall(unquote(json.dumps(records()))))
+        if not unused:
+            return set()
+    # Keep Anki's own media parser as the final authority before moving files.
+    return unused.intersection(col.media.check().unused)
 
 
 def trash_unused(col, candidates: set[str] | None = None) -> int:

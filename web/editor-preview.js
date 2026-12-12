@@ -9,6 +9,7 @@
   const previews = new CSSStyleSheet();
   const observed = new WeakSet();
   const requested = new Set();
+  const pending = new Set();
   const shown = new Set();
   const svgName = /^\/(cali-plus-[a-f0-9]{32}\.svg)$/;
   let frame = 0, mountTimer = 0;
@@ -38,6 +39,7 @@
         hasDrawing = true;
         if (!requested.has(name) && typeof pycmd === "function") {
           requested.add(name);
+          pending.add(name);
           names.push(name);
         }
       }
@@ -54,13 +56,14 @@
 
   window.caliPlusEditorPreviews = {
     refresh() {
-      for (const name of requested) if (!shown.has(name)) requested.delete(name);
+      for (const name of requested) if (!shown.has(name) && !pending.has(name)) requested.delete(name);
       if (!frame) frame = requestAnimationFrame(scan);
       // Anki can attach a field's open shadow root after the note load callback.
       clearTimeout(mountTimer);
       mountTimer = setTimeout(() => { if (!frame) frame = requestAnimationFrame(scan); }, 250);
     },
-    show(urls) {
+    show(urls, completed = []) {
+      for (const name of completed) pending.delete(name);
       for (const [name, url] of Object.entries(urls)) {
         if (shown.has(name)) continue;
         shown.add(name);

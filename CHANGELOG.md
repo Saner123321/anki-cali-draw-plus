@@ -1,5 +1,21 @@
 # 更新日志 · Changelog
 
+## v0.2.9
+
+### 简体中文
+
+- 长笔记按位置查找笔迹，加快选择、框选、橡皮擦和画面分块重绘。连续书写时，撤销历史只记录每次新增的笔迹。
+- 加快大图重开和保存。保存时在后台校验和压缩笔迹，减少添加卡片时的界面停顿。
+- 编辑器复用本机预览。同步后先检查 Plus 文件的引用，发现可能闲置的绘图时才运行完整媒体检查。
+- GitHub 更新遇到连接中断或部分临时服务错误时会自动重试一次。
+
+### English
+
+- Spatial indexing speeds up selection, erasing and tile rendering on long notes. Undo stores just the newly added stroke on pen-up.
+- Faster reopening and saving of large drawings. Validation and compression run in the background when saving.
+- Reuse local editor previews. After sync, run a full media check only if the initial reference scan finds a potentially unused Plus drawing.
+- Retry interrupted GitHub downloads and temporary gateway failures once.
+
 ## v0.2.8
 
 ### 简体中文

@@ -52,6 +52,8 @@ While reviewing, use `Ctrl+Alt+Shift+E` to open the blackboard or `Ctrl+Alt+Shif
 
 ## Drawing format and compatibility
 
+On long notes, the board uses a spatial index to find strokes for selection, erasing and redrawing. When you save, the add-on validates and compresses ink in the background and reports the result.
+
 The note editor caches local bitmap previews of large SVGs for scrolling and typing. The field keeps the original SVG reference so you can reopen the ink for editing. Preview files stay out of Anki media sync.
 
 Choose editable SVG or PNG for new drawings under **Settings → Save to card → Picture → New drawings**. SVG is the default. PNG embeds the drawing model in a raster preview. Updating an existing drawing keeps its format. Plus can reopen ink-only PNGs from the original Blackboard 1.8.0 and Grimoire 1.0.0, including filled shapes and text. Use the original Grimoire to edit drawings with picture layers.

@@ -115,7 +115,7 @@ window.CaliPlusGpuTiles = (function () {
     };
   }
 
-  function create(canvas, drawStroke, intersects, onLost, hardware = true) {
+  function create(canvas, drawStroke, intersects, intersecting, onLost, hardware = true) {
     const backend = hardware ? webGLBackend(canvas, onLost) : canvasBackend(canvas);
     if (!backend) return null;
     const tiles = new Map();
@@ -156,7 +156,7 @@ window.CaliPlusGpuTiles = (function () {
         const x = column * TILE, y = row * TILE;
         const clip = [(x - GUTTER) / rasterScale, (y - GUTTER) / rasterScale,
           (x + TILE + GUTTER) / rasterScale, (y + TILE + GUTTER) / rasterScale];
-        tile = {x, y, clip, ctx: null, image: null, dirty: false, next: 0};
+        tile = {x, y, clip, ctx: null, image: null, dirty: false, pending: null, next: 0, complete: false};
       }
       tiles.set(key, tile);
       return tile;
@@ -164,9 +164,9 @@ window.CaliPlusGpuTiles = (function () {
     function append(strokes, stroke) {
       if (scene !== null && !skipped && rasterScale) {
         for (const tile of tiles.values()) {
-          if (tile.next < scene.length) continue;
-          if (touches(tile, stroke)) paint(tile, stroke);
-          tile.next = strokes.length;
+          if (!touches(tile, stroke)) continue;
+          if (tile.complete) paint(tile, stroke);
+          else if (tile.pending) tile.pending.push(stroke);
         }
         scene = strokes;
       }
@@ -175,14 +175,13 @@ window.CaliPlusGpuTiles = (function () {
       if (scene === null || skipped || !rasterScale) return false;
       cancelRasterFrame();
       for (const tile of tiles.values()) {
-        const painted = tile.next;
-        if (erased.some(([stroke, index]) => index < painted && touches(tile, stroke))) {
+        if (erased.some(stroke => touches(tile, stroke))) {
           // Keep displaying the complete prior image until its replacement is ready.
           tile.ctx = null;
           tile.dirty = false;
           tile.next = 0;
-        } else {
-          for (const [, index] of erased) if (index < painted) tile.next--;
+          tile.pending = null;
+          tile.complete = false;
         }
       }
       scene = strokes;
@@ -220,14 +219,20 @@ window.CaliPlusGpuTiles = (function () {
       for (let row = top; row < bottom; row++) {
         for (let column = left; column < right; column++) {
           const tile = lookup(column, row);
-          while (tile.next < scene.length && performance.now() < deadline) {
-            const stroke = scene[tile.next++];
-            if (!(skipped && skipped.has(stroke.id)) && touches(tile, stroke)) {
+          if (!tile.complete && performance.now() < deadline) {
+            if (!tile.pending) tile.pending = intersecting(...tile.clip);
+            while (tile.next < tile.pending.length && performance.now() < deadline) {
+              const stroke = tile.pending[tile.next++];
+              if (skipped && skipped.has(stroke.id)) continue;
               paint(tile, stroke);
               if (diagnostic) painted++;
             }
+            if (tile.next === tile.pending.length) {
+              tile.complete = true;
+              tile.pending = null;
+            }
           }
-          if (tile.next < scene.length) {
+          if (!tile.complete) {
             pending = true;
           } else if (tile.dirty) {
             backend.upload(tile);

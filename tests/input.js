@@ -31,6 +31,9 @@
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'y',ctrlKey:true}));
     check(strokes().length===1,'redo failed');
     window.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true}));
+    const snapshot=ankiBridge.dump();
+    for(const k of ['z','z','y','y'])window.dispatchEvent(new KeyboardEvent('keydown',{key:k,ctrlKey:true}));
+    check(ankiBridge.dump()===snapshot,'append history did not round-trip');
     key('r');e('pointerdown',4,'mouse',165,260);e('pointermove',4,'mouse',245,295);e('pointerup',4,'mouse',245,295);
     check(strokes()[2].t==='rect','shape failed');
     key('v');e('pointerdown',4,'mouse',205,276);e('pointermove',4,'mouse',250,280);e('pointerup',4,'mouse',250,280);

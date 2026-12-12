@@ -109,7 +109,7 @@ $("props").appendChild(widthControl.el);
 /* ---------- actions ---------- */
 const copyBtn=btn($("acts"),svg(P.copy)+"Copy","Copy editable drawing",copyDrawing,"txt");
 btn($("acts"),svg(P.paste),"Paste editable strokes",()=>send("calidraw:paste:"+session));
-let session=0,editing=false,boundFormat="",baseline="",pendingSnapshot=null;
+let session=0,editing=false,boundFormat="",baseline=[],pendingSnapshot=null;
 const saveBtn=btn($("acts"),svg(P.save)+"Save to card","Save an editable drawing to the note",saveDrawing,"pri");
 function onSel(n){
   saveBtn.lastChild.nodeValue=n&&!editing?tr("{action} (selection)",{action:tr(saveBase)}):tr(saveBase);
@@ -205,7 +205,7 @@ function saveDrawing(){
   if(!list.length&&!editing){toast("Canvas is empty");return}
   const format=boundFormat||S.exportFormat;
   const image=format==="png"?CaliPlusScene.exportPng(D,list,S):CaliPlusScene.exportSvg(D,list,S);
-  pendingSnapshot=D.dump();saveBtn.disabled=true;
+  pendingSnapshot=all;saveBtn.disabled=true;
   send("calidraw:save:"+JSON.stringify({session,whole:all.length===list.length,...image}));
 }
 
@@ -228,12 +228,15 @@ window.ankiBridge={
   setSaveLabel(t){saveBase=t;onSel(D.hasSel?1:0)},
   paste(id,groups){if(id===session){D.paste(groups);setTool("select")}},
   beginSession(id,scene,format){
-    session=id;editing=!!format;boundFormat=format;D.load(scene);D.fit();
-    if(D.view.z>1)D.zoomAt(innerWidth/2,innerHeight/2,1);
-    baseline=D.dump();pendingSnapshot=null;saveBtn.disabled=false;
+    session=id;editing=!!format;boundFormat=format;D.load(scene,true);
+    baseline=D.list(true);pendingSnapshot=null;saveBtn.disabled=false;
     saveBase=editing?"Update drawing":"Insert into note";onSel(0);
   },
-  isDirty(){D.finish();return D.dump()!==baseline},
+  isDirty(){
+    D.finish();
+    const current=D.list(true);
+    return current!==baseline&&(current.length!==baseline.length||current.some((stroke,i)=>stroke!==baseline[i]));
+  },
   saved(id,bound,format){
     if(id!==session)return;
     if(bound){baseline=pendingSnapshot;editing=true;boundFormat=format;saveBase="Update drawing"}

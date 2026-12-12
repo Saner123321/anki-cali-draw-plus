@@ -246,7 +246,7 @@ function engine(o){
   let viewDetailPending=false,lastViewZoom=1,quickRaster=false,refining=null;
   let rasterOutput=base;
   let cpu=!docMode&&window.CaliPlusGpuTiles
-    ?CaliPlusGpuTiles.create(base,drawEl,intersectsRaster,()=>{dropCpu();redraw()},false):null;
+    ?CaliPlusGpuTiles.create(base,drawEl,intersectsRaster,intersecting,()=>{dropCpu();redraw()},false):null;
   const strokeBounds=new WeakMap();
   const sceneBounds=new WeakMap();
   let cursor="",cursorKey="",edit=null;
@@ -359,7 +359,7 @@ function engine(o){
     if(!accelerated||gpuTried||!o.gpu||!window.CaliPlusGpuTiles)return;
     gpuTried=true;
     try {
-      gpu=CaliPlusGpuTiles.create(o.gpu,drawEl,intersectsRaster,()=>{dropGpu();redraw()});
+      gpu=CaliPlusGpuTiles.create(o.gpu,drawEl,intersectsRaster,intersecting,()=>{dropGpu();redraw()});
     } catch(_){gpu=null}
   }
   function tileRenderer(){return accelerated&&gpu?gpu:cpu}
@@ -400,6 +400,61 @@ function engine(o){
   function intersectsRaster(stroke,left,top,right,bottom){
     const box=rasterBounds(stroke);
     return box[0]<=right&&box[1]<=bottom&&box[2]>=left&&box[3]>=top;
+  }
+  // Strokes are immutable once committed. Index only the active scene, keeping
+  // insertion order for overlaps, translucent ink, and topmost hit testing.
+  let indexedScene=null;
+  const cells=new Map(),oversized=new Set(),order=new Map();
+  let sequence=0;
+  function visitCells(left,top,right,bottom,visit){
+    const size=256;
+    const x0=Math.floor(left/size),y0=Math.floor(top/size);
+    const x1=Math.floor(right/size),y1=Math.floor(bottom/size);
+    if(!Number.isSafeInteger(x1)||!Number.isSafeInteger(y1)||
+       (x1-x0+1)*(y1-y0+1)>256)return false;
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)visit(x+","+y);
+    return true;
+  }
+  function indexStroke(stroke){
+    order.set(stroke,sequence++);
+    const local=visitCells(...rasterBounds(stroke),key=>{
+      if(!cells.has(key))cells.set(key,new Set());
+      cells.get(key).add(stroke);
+    });
+    if(!local)oversized.add(stroke);
+  }
+  function unindexStroke(stroke){
+    order.delete(stroke);
+    if(oversized.delete(stroke))return;
+    visitCells(...rasterBounds(stroke),key=>{
+      const bucket=cells.get(key);
+      bucket.delete(stroke);
+      if(!bucket.size)cells.delete(key);
+    });
+  }
+  function resetIndex(){
+    indexedScene=null;
+    cells.clear();oversized.clear();order.clear();sequence=0;
+  }
+  function intersecting(left,top,right,bottom){
+    if(indexedScene!==els){
+      resetIndex();
+      indexedScene=els;
+      if(els.length>=128)for(const stroke of els)indexStroke(stroke);
+    }
+    const intersects=stroke=>intersectsRaster(stroke,left,top,right,bottom);
+    if(!order.size)return els.filter(intersects);
+    const candidates=new Set(oversized);
+    const local=visitCells(left,top,right,bottom,key=>{
+      const bucket=cells.get(key);
+      if(bucket)for(const stroke of bucket)candidates.add(stroke);
+    });
+    if(!local||candidates.size>els.length/2)return els.filter(intersects);
+    return [...candidates].filter(intersects).sort((a,b)=>order.get(a)-order.get(b));
+  }
+  function nearby(x,y,pixels){
+    const r=pixels/view.z;
+    return intersecting(x-r,y-r,x+r,y+r);
   }
   function paintBase(skip,exact=true,factor=1){
     const diagnostic=performanceProbe?.active;
@@ -547,9 +602,34 @@ function engine(o){
 
   /* ---- history ---- */
   const commit=n=>{undo.push(els);redo=[];els=n};
-  const pruneSel=()=>{const ids=new Set(els.map(e=>e.id));sel=new Set([...sel].filter(i=>ids.has(i)))};
-  function doUndo(){finish();if(undo.length){redo.push(els);els=undo.pop();pruneSel();redraw();updateSel()}}
-  function doRedo(){finish();if(redo.length){undo.push(els);els=redo.pop();pruneSel();redraw();updateSel()}}
+  // A pen-up records just the new stroke, avoiding a retained scene array
+  // for every single stroke. Bulk edits still use immutable snapshots.
+  function appendStroke(stroke){
+    undo.push({added:stroke});
+    redo=[];
+    const previous=els;
+    els=els.concat(stroke);
+    if(indexedScene===previous&&order.size){
+      indexStroke(stroke);
+      indexedScene=els;
+    }
+  }
+  const pruneSel=()=>{if(!sel.size)return;const ids=new Set(els.map(e=>e.id));sel=new Set([...sel].filter(i=>ids.has(i)))};
+  function historyStep(from,to,forward){
+    finish();
+    if(!from.length)return;
+    const entry=from.pop();
+    if(entry.added){
+      to.push(entry);
+      els=forward?els.concat(entry.added):els.slice(0,-1);
+    }else{
+      to.push(els);
+      els=entry;
+    }
+    pruneSel();redraw();updateSel();
+  }
+  function doUndo(){historyStep(undo,redo,false)}
+  function doRedo(){historyStep(redo,undo,true)}
   function doClear(){finishText();finish();if(els.length){commit([]);sel=new Set();redraw();updateSel()}}
   function delSel(){if(sel.size){commit(els.filter(e=>!sel.has(e.id)));sel=new Set();redraw();updateSel()}}
 
@@ -602,21 +682,20 @@ function engine(o){
     if(e.t==="ellipse"){const a=[];for(let i=0;i<12;i++){const t=i*Math.PI/6;a.push([cx+Math.cos(t)*(x2-x1)/2,cy+Math.sin(t)*(y2-y1)/2])}return a}
     return[[x1,y1],[cx,cy],[x2,y2]]}
   function erase(x,y){
-    const radius=ER/view.z,erased=[];
-    const remaining=els.filter((stroke,index)=>{
-      if(!intersectsRaster(stroke,x-radius,y-radius,x+radius,y+radius)||
-         !(hit(stroke,x,y,ER)||(stroke.f&&hitSelect(stroke,x,y))))return true;
-      erased.push([stroke,index]);
-      return false;
-    });
+    const erased=nearby(x,y,ER).filter(stroke=>hit(stroke,x,y,ER)||(stroke.f&&hitSelect(stroke,x,y)));
     if(!erased.length)return;
     cancelRefinement();
-    els=remaining;
+    const removed=new Set(erased);
+    els=els.filter(stroke=>!removed.has(stroke));
+    if(order.size){
+      for(const stroke of erased)unindexStroke(stroke);
+      indexedScene=els;
+    }
     const renderer=tileRenderer();
     if(renderer&&renderer.remove(els,erased)){rasterDirty=true;queueView();return}
     if(renderer){redraw();return}
     if(!rasterView){redraw();return}
-    const [x0,y0,x1,y1]=bounds(erased.map(([stroke])=>stroke)),s=rasterView.z*dpr;
+    const [x0,y0,x1,y1]=bounds(erased),s=rasterView.z*dpr;
     const ox=rasterView.x*dpr,oy=rasterView.y*dpr;
     const left=Math.max(0,Math.floor(x0*s+ox)-2),top=Math.max(0,Math.floor(y0*s+oy)-2);
     const right=Math.min(base.width,Math.ceil(x1*s+ox)+2),bottom=Math.min(base.height,Math.ceil(y1*s+oy)+2);
@@ -728,7 +807,7 @@ function engine(o){
       if(x===undefined)return setCursor("default");
       const h=sel.size?handleAt(x,y):null;
       if(h)return setCursor(RESIZE_CURSOR[h[0]]);
-      const over=(selBox&&x>=selBox[0]&&x<=selBox[2]&&y>=selBox[1]&&y<=selBox[3])||els.some(e=>hitSelect(e,x,y));
+      const over=(selBox&&x>=selBox[0]&&x<=selBox[2]&&y>=selBox[1]&&y<=selBox[3])||nearby(x,y,14).some(e=>hitSelect(e,x,y));
       return setCursor(over?"move":"default")}
     const shape=S.cursorShape,colorHere=color==="auto"?(tool==="hl"?"#ffd43b":inkOf(isDark())):color;
     const tip=tool==="hl"?Math.min(80,width*5):width;
@@ -835,7 +914,7 @@ function engine(o){
     if(edit){finishText();e.preventDefault();return}
     if(tool==="text"&&e.button===0&&!space){
       const [x,y]=world(e),fs=textSizeForWidth();
-      const text=els.slice().reverse().find(el=>el.t==="text"&&hit(el,x,y,4));
+      const text=nearby(x,y,4).reverse().find(el=>el.t==="text"&&hit(el,x,y,4));
       e.preventDefault();
       startText(text||{id:newId(),t:"text",c:color,fs,s:"",p:[[x,y-fs*TEXT_LINE_HEIGHT/2]]},!text);
       return;
@@ -862,7 +941,7 @@ function engine(o){
       if(h[0]==="rot"){const cx=(selBox[0]+selBox[2])/2,cy=(selBox[1]+selBox[3])/2;drag={k:"xform",m:"rot",cx:cx,cy:cy,a0:Math.atan2(h[2]-cy,h[1]-cx),T:null}}
       else{const an=anchorOf(h[0]);drag={k:"xform",m:"scale",name:h[0],ax:an[0],ay:an[1],hx:h[1],hy:h[2],T:null}}
       redraw(sel);updateCursor();return}
-    const found=els.slice().reverse().find(el=>hitSelect(el,x,y));
+    const found=nearby(x,y,14).reverse().find(el=>hitSelect(el,x,y));
     const inBox=selBox&&sel.size&&x>=selBox[0]&&x<=selBox[2]&&y>=selBox[1]&&y<=selBox[3];
     if(found){
       if(e.shiftKey&&sel.has(found.id)){sel.delete(found.id);updateSel();return}
@@ -923,7 +1002,7 @@ function engine(o){
       const el=d.el;
       if(el.t==="pen"||Math.hypot(el.p[1][0]-el.p[0][0],el.p[1][1]-el.p[0][1])*view.z>=3){
         cancelRefinement();
-        commit(els.concat([el]));
+        appendStroke(el);
         const renderer=tileRenderer();
         if(renderer){
           try{
@@ -946,7 +1025,7 @@ function engine(o){
       redraw();
     }else if(d.k==="marquee"&&Math.hypot(d.x1-d.x0,d.y1-d.y0)*view.z>3){
       const x0=Math.min(d.x0,d.x1),x1=Math.max(d.x0,d.x1),y0=Math.min(d.y0,d.y1),y1=Math.max(d.y0,d.y1),s=new Set(d.base);
-      for(const e of els)if(samplePts(e).some(q=>q[0]>=x0&&q[0]<=x1&&q[1]>=y0&&q[1]<=y1))s.add(e.id);
+      for(const e of intersecting(x0,y0,x1,y1))if(samplePts(e).some(q=>q[0]>=x0&&q[0]<=x1&&q[1]>=y0&&q[1]<=y1))s.add(e.id);
       sel=s}
     updateSel();updateCursor();
     if(d.k==="marquee")flushView();
@@ -967,7 +1046,7 @@ function engine(o){
   top.addEventListener("pointerleave",()=>{if(ring)ring.style.display="none"});
   top.addEventListener("dblclick",e=>{
     if(tool!=="select"||e.button!==0)return;
-    const [x,y]=world(e),text=els.slice().reverse().find(el=>el.t==="text"&&hit(el,x,y,4));
+    const [x,y]=world(e),text=nearby(x,y,4).reverse().find(el=>el.t==="text"&&hit(el,x,y,4));
     if(text){finish();startText(text,false)}
   });
   top.addEventListener("contextmenu",e=>e.preventDefault());
@@ -1022,7 +1101,7 @@ function engine(o){
     if(!discard){
       const text={...element,s};
       if(!s.trim()){if(!isNew)commit(els.filter(e=>e.id!==text.id))}
-      else if(isNew)commit(els.concat([text]));
+      else if(isNew)appendStroke(text);
       else if(s!==original.s||text.c!==original.c||text.fs!==original.fs)commit(els.map(e=>e.id===text.id?text:e));
       pruneSel();
     }
@@ -1042,10 +1121,10 @@ function engine(o){
     if(queued)navigate();
     else renderView();
   }
-  function fit(){
+  function fit(maxZoom=ZMAX){
     const list=sel.size?selected():els;
     if(!list.length){view.x=0;view.y=0;view.z=1;redraw();return}
-    const b=bounds(list),w=b[2]-b[0],h=b[3]-b[1],z=clamp(Math.min(innerWidth/w,innerHeight/h)*.85,ZMIN,ZMAX);
+    const b=bounds(list),w=b[2]-b[0],h=b[3]-b[1],z=clamp(Math.min(innerWidth/w,innerHeight/h)*.85,ZMIN,maxZoom);
     view.z=z;view.x=innerWidth/2-(b[0]+w/2)*z;view.y=innerHeight/2-(b[1]+h/2)*z;redraw()}
   // A wheel event can target a toolbar even when the canvas has pointer capture.
   if(!docMode)addEventListener("wheel",e=>{
@@ -1092,7 +1171,7 @@ function engine(o){
   return{
     ZMIN:ZMIN,ZMAX:ZMAX,view:view,drawEl:drawEl,bounds:bounds,redraw:redraw,resize:resize,
     finish(){finishText();finish()},
-    undo:doUndo,redo:doRedo,clear:doClear,delSel:delSel,zoomAt:zoomAt,fit:fit,paste:paste,
+    undo:doUndo,redo:doRedo,clear:doClear,delSel:delSel,zoomAt:zoomAt,fit:()=>fit(),paste:paste,
     get tool(){return tool},get color(){return color},get width(){return width},get hasSel(){return sel.size>0},
     setTool(t){finishText();if(tool==="select"&&t!=="select"){sel=new Set();updateSel()}tool=t;if(ring&&t!=="eraser")ring.style.display="none";updateCursor();renderTop()},
     setColor(c,final){color=c;if(edit){edit.element.c=c;layoutText()}else if(final)recolor(()=>({c:c}));updateCursor()},
@@ -1104,7 +1183,14 @@ function engine(o){
     hideSel(b){showSel=!b;renderTop()},
     list(all){return !all&&sel.size?selected():els},
     dump(){return els.length?JSON.stringify(els):""},
-    load(j){finishText(true);resetTouches();finish(true);undo=[];redo=[];sel=new Set();try{els=j?JSON.parse(j):[]}catch(_){els=[]}for(const e of els)e.id=newId();redraw();updateSel()},
+    load(j,fitToWindow=false){
+      finishText(true);resetTouches();finish(true);
+      undo=[];redo=[];sel=new Set();resetIndex();
+      try{els=j?JSON.parse(j):[]}catch(_){els=[]}
+      for(const e of els)e.id=newId();
+      if(fitToWindow)fit(1);else redraw();
+      updateSel();
+    },
     nudge(dx,dy){view.x+=dx;view.y+=dy;renderView()},
     updateCursor:updateCursor,configureInput:configureInput,setAcceleration:setAcceleration,
     endInput(){finishText();resetTouches();finish()}

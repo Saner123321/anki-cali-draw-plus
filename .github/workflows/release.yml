@@ -12,6 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Verify media compatibility and JavaScript syntax
+        run: |
+          python3 -m unittest discover -s tests
+          for script in web/*.js tests/*.js; do node --check "$script"; done
       - name: Build add-on
         run: |
           version=$(python3 -c 'import json; print(json.load(open("manifest.json"))["human_version"])')

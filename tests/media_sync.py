@@ -14,6 +14,10 @@ from anki.collection import Collection
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = ROOT / ".anki-test"
+if run_id := os.environ.get("CALI_PLUS_TEST_RUN"):
+    if not run_id.replace("_", "").isalnum():
+        raise ValueError("Invalid test directory")
+    TEST = TEST / run_id
 SOURCE = TEST / "desktop" / "Cali Plus Test" / "collection.anki2"
 USER = "caliplus-test"
 

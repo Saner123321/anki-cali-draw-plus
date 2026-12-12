@@ -10,6 +10,10 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 TEST = ROOT / ".anki-test"
+if run_id := os.environ.get("CALI_PLUS_TEST_RUN"):
+    if not run_id.replace("_", "").isalnum():
+        raise ValueError("Invalid test directory")
+    TEST = TEST / run_id
 BASE = TEST / "desktop"
 STAGE = sys.argv[1]
 assert STAGE in ("write", "reopen", "preview", "update")
@@ -894,12 +898,23 @@ def add_mode(mw, addon):
 
 
 def github_update(mw, addon):
+    from unittest.mock import MagicMock, patch
+
     from anki_cali_draw_plus import updater
+
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.geturl.return_value = updater.RELEASES
+    response.read.return_value = b"example"
+    response.headers = {"Content-Length": "7"}
+    with patch.object(updater, "urlopen", side_effect=[ConnectionResetError(), response]) as request:
+        assert updater._download(updater.RELEASES, 10, {"github.com"}, "text/plain") == b"example"
+        assert request.call_count == 2
 
     manifest = target / "manifest.json"
     current = json.loads(manifest.read_bytes())
     # Exercise the menu with an artificially older version in the isolated copy.
-    manifest.write_text(json.dumps({**current, "human_version": "0.2.7"}))
+    manifest.write_text(json.dumps({**current, "human_version": "0.2.8"}))
     manager = mw.addonManager
     saved = {**manager.getConfig("anki_cali_draw_plus"), "cursor_size": 31}
     manager.writeConfig("anki_cali_draw_plus", saved)
@@ -1037,6 +1052,8 @@ def media_cleanup(mw, note):
     col.update_note(note)
     try:
         sample = {obsolete, callback, in_template, in_note_link, foreign}
+        with patch.object(col.media, "check", side_effect=AssertionError("unneeded full media scan")):
+            assert not find_unused(col, {in_template, in_note_link, foreign})
         assert find_unused(col, sample) == {obsolete, callback}
         assert trash_unused(col, sample - {callback}) == 1
         assert not (folder / obsolete).exists() and all((folder / name).exists() for name in sample - {obsolete})
@@ -1186,6 +1203,7 @@ def run():
             assert result == "ok", result
             saved = until(lambda: drawing_refs("Back", col.get_note(note.id)["Back"]), "initial SVG save")[0]
             until(lambda: board._target.drawing is not None, "save acknowledgement")
+            assert not js(board.web, "ankiBridge.isDirty()"), "acknowledged save should reset the baseline"
             until(lambda: saved.filename in browser.editor.note["Back"] and editor_image(browser.editor.web, saved.filename),
                   "inserted image appears in the live editor")
             strokes = json.loads(read_scene(col, saved.filename))
@@ -1242,6 +1260,9 @@ def run():
             })()""")
             after = json.loads(js(board.web, "ankiBridge.dump()"))
             assert [{k: v for k, v in s.items() if k != "id"} for s in after] == original["strokes"][1:]
+            assert js(board.web, "ankiBridge.isDirty()")
+            assert not js(board.web, "dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true}));ankiBridge.isDirty()")
+            assert js(board.web, "dispatchEvent(new KeyboardEvent('keydown',{key:'y',ctrlKey:true}));ankiBridge.isDirty()")
             js(board.web, whole("Update drawing"))
             changed = until(lambda: next((r for r in drawing_refs("Back", col.get_note(note.id)["Back"])
                                          if r.filename != original["saved"]), None), "replacement saved")

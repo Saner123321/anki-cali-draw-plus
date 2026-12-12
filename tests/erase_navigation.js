@@ -71,6 +71,28 @@
       }
       key("z", true);
       check(JSON.parse(ankiBridge.dump()).length === scene.length, "erase Undo did not restore the stroke");
+      // A very wide stroke spans more cells than the index stores. It must
+      // remain selectable above the red dot and below later appended ink.
+      const wide = {t:"line", c:"#229922", w:1, p:[[-50000,60],[50000,60]]};
+      ankiBridge.load(JSON.stringify([...scene,wide]));
+      key("p");
+      pointer("pointerdown");
+      pointer("pointerup");
+      key("v");
+      pointer("pointerdown");
+      pointer("pointerup");
+      key("Delete");
+      let strokes = JSON.parse(ankiBridge.dump());
+      check(strokes.length === scene.length+1 && strokes.at(-1).t === "line", "overlapping ink changed order");
+      pointer("pointerdown");
+      pointer("pointerup");
+      key("Delete");
+      strokes = JSON.parse(ankiBridge.dump());
+      check(strokes.length === scene.length && strokes[0].c === "#ff0000", "large stroke escaped selection");
+      key("z",true);
+      key("z",true);
+      key("z",true);
+      check(JSON.parse(ankiBridge.dump()).length === scene.length+1, "mixed append and deletion history broke");
     }
     window.eraseNavigationCheck = {gpu:gpuChecked, canvas:true};
   } catch (error) {
